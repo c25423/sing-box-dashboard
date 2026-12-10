@@ -22,6 +22,7 @@ const ICONS = {
   memory: "outlined",
   bolt: "outlined",
   speed: "filled",
+  unfold_less: "filled",
   unfold_more: "filled",
   sync: "filled",
   schedule: "filled",

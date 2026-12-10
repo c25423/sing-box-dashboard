@@ -25,6 +25,7 @@ import { Icon } from "../components/Icon";
 import { PageHeader } from "../components/PageHeader";
 import { StreamStates } from "../components/StreamBanner";
 import {
+  IconButton,
   MenuItem,
   OthersMenu,
   SearchInput,
@@ -104,6 +105,7 @@ export function GroupsView() {
   );
   const visibleCount = visibleGroups.length;
   const hasVisibleGroups = visibleCount > 0;
+  const hasExpandedGroups = visibleGroups.some((group) => group.items.length > 0 && group.isExpand);
 
   useEffect(
     () =>
@@ -187,6 +189,25 @@ export function GroupsView() {
     api.setGroupExpand(group.tag, !group.isExpand).catch(showError);
   };
 
+  const collapseAllGroups = () => {
+    const expandedGroups = visibleGroups.filter(
+      (group) => group.items.length > 0 && group.isExpand,
+    );
+    if (expandedGroups.length === 0) {
+      return;
+    }
+    void Promise.allSettled(
+      expandedGroups.map((group) => api.setGroupExpand(group.tag, false)),
+    ).then((results) => {
+      const firstFailure = results.find(
+        (result): result is PromiseRejectedResult => result.status === "rejected",
+      );
+      if (firstFailure !== undefined) {
+        showError(firstFailure.reason);
+      }
+    });
+  };
+
   const runURLTest = (tag: string) => {
     setTestingTags((prev) => {
       if (prev.has(tag)) {
@@ -240,56 +261,67 @@ export function GroupsView() {
       <PageHeader
         title={t("Groups")}
         actions={
-          <OthersMenu>
-            <SubMenu label={t("Groups per row")} icon="view_column" compact>
-              {GROUP_COLUMN_OPTIONS.map((option) => {
-                const maxFit = layoutFit?.groups ?? null;
-                const clamped = maxFit !== null && option > maxFit;
-                return (
-                  <MenuItem
-                    key={option}
-                    checked={groupColumns === option}
-                    title={clamped ? t("Max {count}", { count: maxFit }) : undefined}
-                    onSelect={() => {
-                      setGroupColumns(option);
-                      saveGroupColumns(option);
-                    }}
-                  >
-                    <span>{option}</span>
-                    {clamped && option === groupColumns && (
-                      <span className={styles.clampedHint}>
-                        {t("Max {count}", { count: maxFit })}
-                      </span>
-                    )}
-                  </MenuItem>
-                );
-              })}
-            </SubMenu>
-            <SubMenu label={t("Outbounds per row")} icon="grid_view" compact>
-              {GROUP_COLUMN_OPTIONS.map((option) => {
-                const maxFit = layoutFit?.items ?? null;
-                const clamped = maxFit !== null && option > maxFit;
-                return (
-                  <MenuItem
-                    key={option}
-                    checked={itemColumns === option}
-                    title={clamped ? t("Max {count}", { count: maxFit }) : undefined}
-                    onSelect={() => {
-                      setItemColumns(option);
-                      saveGroupItemColumns(option);
-                    }}
-                  >
-                    <span>{option}</span>
-                    {clamped && option === itemColumns && (
-                      <span className={styles.clampedHint}>
-                        {t("Max {count}", { count: maxFit })}
-                      </span>
-                    )}
-                  </MenuItem>
-                );
-              })}
-            </SubMenu>
-          </OthersMenu>
+          <>
+            {hasExpandedGroups && (
+              <IconButton
+                title={t("Collapse All")}
+                aria-label={t("Collapse All")}
+                onClick={collapseAllGroups}
+              >
+                <Icon name="unfold_less" />
+              </IconButton>
+            )}
+            <OthersMenu>
+              <SubMenu label={t("Groups per row")} icon="view_column" compact>
+                {GROUP_COLUMN_OPTIONS.map((option) => {
+                  const maxFit = layoutFit?.groups ?? null;
+                  const clamped = maxFit !== null && option > maxFit;
+                  return (
+                    <MenuItem
+                      key={option}
+                      checked={groupColumns === option}
+                      title={clamped ? t("Max {count}", { count: maxFit }) : undefined}
+                      onSelect={() => {
+                        setGroupColumns(option);
+                        saveGroupColumns(option);
+                      }}
+                    >
+                      <span>{option}</span>
+                      {clamped && option === groupColumns && (
+                        <span className={styles.clampedHint}>
+                          {t("Max {count}", { count: maxFit })}
+                        </span>
+                      )}
+                    </MenuItem>
+                  );
+                })}
+              </SubMenu>
+              <SubMenu label={t("Outbounds per row")} icon="grid_view" compact>
+                {GROUP_COLUMN_OPTIONS.map((option) => {
+                  const maxFit = layoutFit?.items ?? null;
+                  const clamped = maxFit !== null && option > maxFit;
+                  return (
+                    <MenuItem
+                      key={option}
+                      checked={itemColumns === option}
+                      title={clamped ? t("Max {count}", { count: maxFit }) : undefined}
+                      onSelect={() => {
+                        setItemColumns(option);
+                        saveGroupItemColumns(option);
+                      }}
+                    >
+                      <span>{option}</span>
+                      {clamped && option === itemColumns && (
+                        <span className={styles.clampedHint}>
+                          {t("Max {count}", { count: maxFit })}
+                        </span>
+                      )}
+                    </MenuItem>
+                  );
+                })}
+              </SubMenu>
+            </OthersMenu>
+          </>
         }
       />
       <div className="field">
