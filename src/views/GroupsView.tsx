@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type TransitionEvent,
 } from "react";
 
 import { useStream } from "../api/stream";
@@ -38,11 +39,17 @@ import { cx } from "../lib/cx";
 import { watchStoredValues } from "../lib/storage";
 import styles from "./GroupsView.module.css";
 import {
+  COLLAPSE_FALLBACK_MS,
+  EXPAND_FALLBACK_MS,
   FALLBACK_CARD_CHROME,
   FALLBACK_GROUP_GAP,
   FALLBACK_ITEM_GAP,
   FALLBACK_ITEM_MIN_WIDTH,
   computeGroupLayoutFit,
+  initialExpandPhase,
+  nextExpandPhase,
+  settleExpandPhase,
+  type ExpandPhase,
   type LayoutFit,
 } from "./groupLayout";
 import {
@@ -55,6 +62,64 @@ import {
   type GroupsSnapshot,
   type PendingUrlTest,
 } from "./groupUrlTest";
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function useExpandTransition(open: boolean, hasContent: boolean) {
+  const [phase, setPhase] = useState<ExpandPhase>(() => initialExpandPhase(open, hasContent));
+
+  useLayoutEffect(() => {
+    setPhase((prev) => nextExpandPhase(prev, open, hasContent, prefersReducedMotion()));
+  }, [open, hasContent]);
+
+  useLayoutEffect(() => {
+    if (phase !== "entering") {
+      return;
+    }
+    let frame1 = 0;
+    let frame2 = 0;
+    // Double-rAF guarantees frame 0 paints at 0fr before flipping to 1fr to trigger the transition.
+    frame1 = window.requestAnimationFrame(() => {
+      frame2 = window.requestAnimationFrame(() => {
+        setPhase((prev) => (prev === "entering" ? "expanding" : prev));
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame1);
+      window.cancelAnimationFrame(frame2);
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== "expanding" && phase !== "collapsing") {
+      return;
+    }
+    const timeoutMs = phase === "expanding" ? EXPAND_FALLBACK_MS : COLLAPSE_FALLBACK_MS;
+    const timer = window.setTimeout(() => {
+      setPhase(settleExpandPhase);
+    }, timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  const onTransitionEnd = useCallback((event: TransitionEvent<HTMLDivElement>) => {
+    if (event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
+      setPhase(settleExpandPhase);
+    }
+  }, []);
+
+  return {
+    rendered: phase !== "collapsed",
+    open: phase === "expanding" || phase === "expanded",
+    animating: phase === "entering" || phase === "expanding" || phase === "collapsing",
+    onTransitionEnd,
+  };
+}
 
 function prunePendingMap<T>(
   prev: Readonly<Record<string, T>>,
@@ -565,17 +630,18 @@ function GroupCard(props: {
   const group = props.group;
   const hasItems = group.items.length > 0;
   const showItems = group.isExpand && hasItems;
+  const body = useExpandTransition(group.isExpand, hasItems);
 
   return (
     <div
       className={cx(
         styles.groupCard,
-        showItems && styles.expanded,
+        body.rendered && styles.expanded,
         hasItems && styles.expandable,
       )}
     >
       <div className={cx("card", styles.groupCardBox)}>
-        <div className={cx(styles.groupHeader, !showItems && styles.groupHeaderOnly)}>
+        <div className={cx(styles.groupHeader, !body.rendered && styles.groupHeaderOnly)}>
           <div className={styles.groupTitle}>
             {hasItems ? (
               <button
@@ -626,21 +692,33 @@ function GroupCard(props: {
             )}
           </button>
         </div>
-        {showItems && (
-          <div className={styles.groupItems}>
-            {group.items.map((item) => (
-              <GroupItemCard
-                key={item.tag}
-                item={item}
-                selectable={group.selectable}
-                selected={item.tag === props.selected}
-                testing={props.testingTags.has(item.tag)}
-                urlTestDisabled={props.urlTestDisabled}
-                failed={props.failedTags.has(item.tag)}
-                onSelect={() => props.onSelectItem(item)}
-                onRunURLTest={() => props.onRunItemURLTest(item.tag)}
-              />
-            ))}
+        {body.rendered && (
+          <div
+            className={cx(
+              styles.groupBody,
+              body.open && styles.groupBodyOpen,
+              body.animating && styles.groupBodyAnimating,
+            )}
+            inert={!showItems}
+            onTransitionEnd={body.onTransitionEnd}
+          >
+            <div className={styles.groupBodyInner}>
+              <div className={styles.groupItems}>
+                {group.items.map((item) => (
+                  <GroupItemCard
+                    key={item.tag}
+                    item={item}
+                    selectable={group.selectable}
+                    selected={item.tag === props.selected}
+                    testing={props.testingTags.has(item.tag)}
+                    urlTestDisabled={props.urlTestDisabled}
+                    failed={props.failedTags.has(item.tag)}
+                    onSelect={() => props.onSelectItem(item)}
+                    onRunURLTest={() => props.onRunItemURLTest(item.tag)}
+                  />
+                ))}
+              </div>
+            </div>
           </div>
         )}
       </div>
