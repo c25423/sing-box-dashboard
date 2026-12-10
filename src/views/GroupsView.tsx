@@ -27,6 +27,7 @@ import { StreamStates } from "../components/StreamBanner";
 import {
   MenuItem,
   OthersMenu,
+  SearchInput,
   Spinner,
   SubMenu,
   useContextMenu,
@@ -81,6 +82,7 @@ export function GroupsView() {
   const groups = useStream(api.groups);
   const [groupColumns, setGroupColumns] = useState<GroupColumns>(loadGroupColumns);
   const [itemColumns, setItemColumns] = useState<GroupColumns>(loadGroupItemColumns);
+  const [search, setSearch] = useState("");
   const [testingTags, setTestingTags] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingSelection, setPendingSelection] = useState<Readonly<Record<string, string>>>({});
   const layoutRef = useRef<HTMLDivElement>(null);
@@ -91,6 +93,17 @@ export function GroupsView() {
   const groupCount = groupItems.length;
   const hasGroups = groupCount > 0;
   const maxSteadyGroupColumns = Math.min(groupColumns, groupCount);
+
+  const query = search.trim().toLowerCase();
+  const visibleGroups = useMemo(
+    () =>
+      query === ""
+        ? groupItems
+        : groupItems.filter((group) => group.tag.toLowerCase().includes(query)),
+    [groupItems, query],
+  );
+  const visibleCount = visibleGroups.length;
+  const hasVisibleGroups = visibleCount > 0;
 
   useEffect(
     () =>
@@ -155,17 +168,17 @@ export function GroupsView() {
   }, [maxSteadyGroupColumns]);
 
   const effectiveColumns =
-    groupColumns <= 1 || groupCount <= 1 || layoutFit === null
+    groupColumns <= 1 || visibleCount <= 1 || layoutFit === null
       ? 1
-      : Math.min(groupColumns, groupCount, layoutFit.groups);
+      : Math.min(groupColumns, visibleCount, layoutFit.groups);
 
   const columns = useMemo(() => {
     const buckets: Group[][] = Array.from({ length: effectiveColumns }, () => []);
-    for (let index = 0; index < groupItems.length; index += 1) {
-      buckets[index % effectiveColumns].push(groupItems[index]);
+    for (let index = 0; index < visibleGroups.length; index += 1) {
+      buckets[index % effectiveColumns].push(visibleGroups[index]);
     }
     return buckets;
-  }, [groupItems, effectiveColumns]);
+  }, [visibleGroups, effectiveColumns]);
 
   const toggleExpand = (group: Group) => {
     if (group.items.length === 0) {
@@ -279,15 +292,18 @@ export function GroupsView() {
           </OthersMenu>
         }
       />
+      <div className="field">
+        <SearchInput value={search} onChange={setSearch} />
+      </div>
       <div className={styles.groupLayout} ref={layoutRef}>
         <StreamStates
           snapshot={groups}
           loaded={groups.data.loaded}
-          empty={!hasGroups}
+          empty={!hasVisibleGroups}
           emptyIcon="folder"
-          emptyMessage={t("Empty groups")}
+          emptyMessage={t(hasGroups && query !== "" ? "No matching groups" : "Empty groups")}
         />
-        {hasGroups && (
+        {hasVisibleGroups && (
           <div className={styles.groupList} style={listStyle}>
             {columns.map((column, columnIndex) => (
               <div key={columnIndex} className={styles.groupColumn}>
