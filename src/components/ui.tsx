@@ -25,7 +25,7 @@ export function Card(props: { icon?: IconName; title?: ReactNode; actions?: Reac
       {(props.title || props.actions) && (
         <div className="card-header">
           {props.icon && <Icon name={props.icon} />}
-          <span>{props.title}</span>
+          <span className="card-title">{props.title}</span>
           {props.actions && <div className="actions">{props.actions}</div>}
         </div>
       )}
@@ -747,10 +747,17 @@ export function MenuLabel(props: { children: ReactNode }) {
   return <div className="menu-label">{props.children}</div>;
 }
 
-export function SubMenu(props: { label: ReactNode; icon?: IconName; children: ReactNode }) {
+export function SubMenu(props: {
+  label: ReactNode;
+  icon?: IconName;
+  compact?: boolean;
+  children: ReactNode;
+}) {
   const id = useId();
   const group = useContext(SubMenuGroupContext);
   const [localOpen, setLocalOpen] = useState(false);
+  const [inline, setInline] = useState(false);
+  const panelRef = useRef<HTMLDivElement>(null);
   const open = group ? group.openId === id : localOpen;
   const setOpen = (next: boolean) => {
     if (!group) {
@@ -761,9 +768,33 @@ export function SubMenu(props: { label: ReactNode; icon?: IconName; children: Re
       group.setOpenId(null);
     }
   };
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setInline(false);
+      return;
+    }
+    const panel = panelRef.current;
+    if (!panel || inline) {
+      return;
+    }
+    panel.style.top = "";
+    const rect = panel.getBoundingClientRect();
+    if (rect.left < 8 || rect.right > window.innerWidth - 8) {
+      setInline(true);
+      return;
+    }
+    if (rect.bottom > window.innerHeight - 8) {
+      const overflow = rect.bottom - (window.innerHeight - 8);
+      const currentTop = Number.parseFloat(getComputedStyle(panel).top) || 0;
+      const maxShift = Math.max(0, rect.top - 8);
+      panel.style.top = `${currentTop - Math.min(overflow, maxShift)}px`;
+    }
+  }, [open, inline]);
+
   return (
     <div
-      className="submenu"
+      className={cx("submenu", inline && open && "inline")}
       onPointerEnter={(event) => {
         if (event.pointerType === "mouse") {
           setOpen(true);
@@ -778,9 +809,16 @@ export function SubMenu(props: { label: ReactNode; icon?: IconName; children: Re
       <button
         type="button"
         className="menu-item"
+        aria-haspopup="menu"
+        aria-expanded={open}
         onClick={(event) => {
           event.stopPropagation();
           setOpen(!open);
+        }}
+        onKeyUp={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.stopPropagation();
+          }
         }}
       >
         <span className="menu-check">{props.icon && <Icon name={props.icon} size={13} />}</span>
@@ -789,7 +827,14 @@ export function SubMenu(props: { label: ReactNode; icon?: IconName; children: Re
           <Icon name="keyboard_arrow_right" size={12} />
         </span>
       </button>
-      {open && <div className="menu submenu-panel">{props.children}</div>}
+      {open && (
+        <div
+          ref={panelRef}
+          className={cx("menu submenu-panel", props.compact && "compact", inline && "inline")}
+        >
+          {props.children}
+        </div>
+      )}
     </div>
   );
 }
@@ -798,14 +843,29 @@ export function MenuItem(props: {
   checked?: boolean;
   icon?: IconName;
   danger?: boolean;
+  keepOpen?: boolean;
+  title?: string;
   onSelect: () => void;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
+      role={props.keepOpen ? "menuitemcheckbox" : undefined}
+      aria-checked={props.keepOpen ? Boolean(props.checked) : undefined}
       className={props.danger ? "menu-item danger" : "menu-item"}
-      onClick={props.onSelect}
+      title={props.title}
+      onClick={(event) => {
+        if (props.keepOpen) {
+          event.stopPropagation();
+        }
+        props.onSelect();
+      }}
+      onKeyUp={(event) => {
+        if (props.keepOpen && (event.key === "Enter" || event.key === " ")) {
+          event.stopPropagation();
+        }
+      }}
     >
       <span className="menu-check">
         {props.checked && <Icon name="check" size={13} />}

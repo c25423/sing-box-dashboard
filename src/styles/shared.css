@@ -197,6 +197,27 @@ a.menu-item {
   min-width: 160px;
 }
 
+.menu.submenu-panel.compact {
+  min-width: 72px;
+}
+
+.menu.submenu-panel.inline {
+  position: static;
+  inset: auto;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-4);
+  margin-top: var(--space-2);
+  background: var(--inset);
+  border-radius: var(--radius-md);
+  box-shadow: none;
+  animation: none;
+}
+
+.submenu.inline > .menu-item .submenu-arrow .icon {
+  transform: rotate(90deg);
+}
+
 .menu-item.danger {
   color: var(--danger);
 }

@@ -131,6 +131,9 @@ export const TRANSLATIONS = {
   "URL test": { "zh-Hans": "URL 测试", "zh-Hant": "URL 測試", "fa": "تست URL", "ru": "URL-тест" },
   "Expand": { "zh-Hans": "展开", "zh-Hant": "展開", "fa": "گسترش", "ru": "Развернуть" },
   "Collapse": { "zh-Hans": "收起", "zh-Hant": "收起", "fa": "جمع کردن", "ru": "Свернуть" },
+  "Groups per row": { "zh-Hans": "每行分组数", "zh-Hant": "每行分組數", "fa": "گروه‌ها در هر ردیف", "ru": "Групп в строке" },
+  "Outbounds per row": { "zh-Hans": "每行出站数", "zh-Hant": "每行出站數", "fa": "خروجی‌ها در هر ردیف", "ru": "Исходящих в строке" },
+  "Max {count}": { "zh-Hans": "最多 {count}", "zh-Hant": "最多 {count}", "fa": "حداکثر {count}", "ru": "Макс. {count}" },
 
   "Active": { "zh-Hans": "活动", "zh-Hant": "活動", "fa": "فعال", "ru": "Активно" },
   "Closed": { "zh-Hans": "已关闭", "zh-Hant": "已關閉", "fa": "بسته‌شده", "ru": "Закрыто" },
