@@ -284,4 +284,68 @@ describe("StreamStore", () => {
     expect(store.getSnapshot().data).toEqual([2]);
     unsubscribe();
   });
+
+  it("updateData updates snapshot and notifies listeners synchronously", async () => {
+    const store = new StreamStore<number[]>(
+      () => [],
+      async ({ update }) => {
+        update(() => [1]);
+        await new Promise(() => {});
+      },
+    );
+    let notified = 0;
+    const unsubscribe = store.subscribe(() => {
+      notified += 1;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notified).toBe(1);
+
+    store.updateData((data) => [...data, 2]);
+    expect(store.getSnapshot().data).toEqual([1, 2]);
+    expect(notified).toBe(2);
+    unsubscribe();
+  });
+
+  it("updateData cancels a pending coalesced flush timer", async () => {
+    const store = new StreamStore<number[]>(
+      () => [],
+      async ({ update }) => {
+        update(() => [1]);
+        await new Promise(() => {});
+      },
+    );
+    let notified = 0;
+    const unsubscribe = store.subscribe(() => {
+      notified += 1;
+    });
+    expect(notified).toBe(0);
+
+    store.updateData((data) => [...data, 2]);
+    expect(notified).toBe(1);
+    expect(store.getSnapshot().data).toEqual([1, 2]);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notified).toBe(1);
+    unsubscribe();
+  });
+
+  it("updateData does not notify listeners when reference is unchanged", async () => {
+    const initial = [1];
+    const store = new StreamStore<number[]>(
+      () => initial,
+      async () => {
+        await new Promise(() => {});
+      },
+    );
+    let notified = 0;
+    const unsubscribe = store.subscribe(() => {
+      notified += 1;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notified).toBe(1);
+
+    store.updateData((data) => data);
+    expect(notified).toBe(1);
+    unsubscribe();
+  });
 });

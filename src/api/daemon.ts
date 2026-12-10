@@ -130,6 +130,13 @@ export class DaemonApi {
 
   private logSequence = 0;
   private versionCache: ServerInfo | null = null;
+  private groupExpandSeq = new Map<string, number>();
+  private groupExpandEpoch = new Map<string, number>();
+  private groupExpandChains = new Map<string, Promise<void>>();
+  private groupExpandInFlight = new Set<string>();
+  private groupExpandOverrides = new Map<string, boolean>();
+  private confirmedGroupExpand = new Map<string, boolean>();
+  private lastServerGroupExpand = new Map<string, boolean>();
 
   constructor(config: Server, language: string, transport?: Transport) {
     this.config = config;
@@ -180,7 +187,8 @@ export class DaemonApi {
       () => ({ groups: [], loaded: false }),
       async ({ signal, update }) => {
         for await (const message of this.client.subscribeGroups({}, { signal })) {
-          update(() => ({ groups: message.group, loaded: true }));
+          const groups = this.reconcileServerGroups(message.group);
+          update(() => ({ groups, loaded: true }));
         }
       },
     );
@@ -426,7 +434,123 @@ export class DaemonApi {
   }
 
   async setGroupExpand(groupTag: string, isExpand: boolean): Promise<void> {
-    await this.client.setGroupExpand({ groupTag, isExpand });
+    const seq = (this.groupExpandSeq.get(groupTag) ?? 0) + 1;
+    const epoch = this.groupExpandEpoch.get(groupTag) ?? 0;
+    this.groupExpandSeq.set(groupTag, seq);
+    this.groupExpandInFlight.add(groupTag);
+    this.groupExpandOverrides.set(groupTag, isExpand);
+    this.patchGroupExpand(groupTag, isExpand);
+
+    const previous = this.groupExpandChains.get(groupTag) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      if (
+        this.groupExpandSeq.get(groupTag) !== seq ||
+        (this.groupExpandEpoch.get(groupTag) ?? 0) !== epoch
+      ) {
+        return;
+      }
+      try {
+        await this.client.setGroupExpand({ groupTag, isExpand });
+      } catch (error) {
+        if (
+          (this.groupExpandEpoch.get(groupTag) ?? 0) === epoch &&
+          this.groupExpandSeq.get(groupTag) === seq
+        ) {
+          this.groupExpandInFlight.delete(groupTag);
+          const fallback = this.confirmedGroupExpand.get(groupTag);
+          if (fallback !== undefined) {
+            if (this.lastServerGroupExpand.get(groupTag) === fallback) {
+              this.groupExpandOverrides.delete(groupTag);
+            } else {
+              this.groupExpandOverrides.set(groupTag, fallback);
+            }
+            this.patchGroupExpand(groupTag, fallback);
+          } else {
+            this.groupExpandOverrides.delete(groupTag);
+          }
+        }
+        throw error;
+      }
+      if ((this.groupExpandEpoch.get(groupTag) ?? 0) !== epoch) {
+        return;
+      }
+      this.confirmedGroupExpand.set(groupTag, isExpand);
+      if (this.groupExpandSeq.get(groupTag) === seq) {
+        this.groupExpandInFlight.delete(groupTag);
+        if (this.lastServerGroupExpand.get(groupTag) === isExpand) {
+          this.groupExpandOverrides.delete(groupTag);
+        }
+      }
+    });
+
+    const settled = run.catch(() => {});
+    this.groupExpandChains.set(groupTag, settled);
+    void settled.then(() => {
+      if (this.groupExpandChains.get(groupTag) === settled) {
+        this.groupExpandChains.delete(groupTag);
+      }
+    });
+
+    return run;
+  }
+
+  private reconcileServerGroups(serverGroups: Group[]): Group[] {
+    const presentTags = new Set<string>();
+    for (const group of serverGroups) {
+      presentTags.add(group.tag);
+      this.lastServerGroupExpand.set(group.tag, group.isExpand);
+      if (!this.groupExpandOverrides.has(group.tag)) {
+        this.confirmedGroupExpand.set(group.tag, group.isExpand);
+      } else if (
+        this.groupExpandOverrides.get(group.tag) === group.isExpand &&
+        !this.groupExpandInFlight.has(group.tag)
+      ) {
+        this.confirmedGroupExpand.set(group.tag, group.isExpand);
+        this.groupExpandOverrides.delete(group.tag);
+      }
+    }
+
+    const prunedTags = new Set<string>();
+    for (const collection of [
+      this.lastServerGroupExpand,
+      this.confirmedGroupExpand,
+      this.groupExpandOverrides,
+      this.groupExpandInFlight,
+    ]) {
+      for (const tag of collection.keys()) {
+        if (!presentTags.has(tag)) {
+          prunedTags.add(tag);
+        }
+      }
+    }
+    for (const tag of prunedTags) {
+      this.lastServerGroupExpand.delete(tag);
+      this.confirmedGroupExpand.delete(tag);
+      this.groupExpandOverrides.delete(tag);
+      this.groupExpandInFlight.delete(tag);
+      this.groupExpandEpoch.set(tag, (this.groupExpandEpoch.get(tag) ?? 0) + 1);
+    }
+
+    return serverGroups.map((group) => {
+      const override = this.groupExpandOverrides.get(group.tag);
+      return override !== undefined && override !== group.isExpand
+        ? { ...group, isExpand: override }
+        : group;
+    });
+  }
+
+  private patchGroupExpand(groupTag: string, isExpand: boolean): void {
+    this.groups.updateData((data) => {
+      let changed = false;
+      const groups = data.groups.map((group) => {
+        if (group.tag !== groupTag || group.isExpand === isExpand) {
+          return group;
+        }
+        changed = true;
+        return { ...group, isExpand };
+      });
+      return changed ? { ...data, groups } : data;
+    });
   }
 
   async setClashMode(mode: string): Promise<void> {

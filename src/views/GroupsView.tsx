@@ -41,13 +41,11 @@ function GroupCard(props: { group: Group }) {
   const { t } = useI18n();
   const group = props.group;
   const [testing, setTesting] = useState(false);
-  const [expanded, setExpandOverride] = usePendingValue(group.isExpand);
   const [selected, setPendingSelection] = usePendingValue(group.selected);
+  const expanded = group.isExpand;
 
   const toggleExpand = () => {
-    const next = !expanded;
-    setExpandOverride(next);
-    api.setGroupExpand(group.tag, next).catch(() => setExpandOverride(null));
+    api.setGroupExpand(group.tag, !expanded).catch(showError);
   };
 
   const runURLTest = () => {

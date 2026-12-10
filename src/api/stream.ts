@@ -78,6 +78,21 @@ export class StreamStore<T> {
     this.start();
   };
 
+  updateData = (updater: (data: T) => T): void => {
+    const nextData = updater(this.snapshot.data);
+    if (nextData === this.snapshot.data) {
+      return;
+    }
+    this.snapshot = { ...this.snapshot, data: nextData };
+    if (this.flushHandle !== null) {
+      clearTimeout(this.flushHandle);
+      this.flushHandle = null;
+    }
+    for (const listener of this.listeners) {
+      listener();
+    }
+  };
+
   private setSnapshot(next: StreamSnapshot<T>) {
     this.snapshot = next;
     if (this.flushHandle === null) {
