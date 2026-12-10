@@ -285,17 +285,27 @@ export function cycleConnectionSort(
   return null;
 }
 
-function plainMatch(row: ConnectionRow, query: string): boolean {
-  const connection = row.connection;
+function matchesPlainQuery(
+  row: ConnectionRow,
+  fields: ConnectionFields,
+  query: string,
+): boolean {
   return (
-    connection.destination.toLowerCase().includes(query) ||
-    connection.domain.toLowerCase().includes(query) ||
-    connection.source.toLowerCase().includes(query) ||
-    connection.outbound.toLowerCase().includes(query)
+    fields.process.toLowerCase().includes(query) ||
+    fields.destination.toLowerCase().includes(query) ||
+    row.connection.destination.toLowerCase().includes(query) ||
+    fields.network.toLowerCase().includes(query) ||
+    fields.inbound.toLowerCase().includes(query) ||
+    fields.rule.toLowerCase().includes(query) ||
+    fields.outbound.toLowerCase().includes(query)
   );
 }
 
-function matchesSearch(row: ConnectionRow, search: string): boolean {
+function matchesSearchWithFields(
+  row: ConnectionRow,
+  fields: ConnectionFields,
+  search: string,
+): boolean {
   const query = search.trim();
   if (query === "") {
     return true;
@@ -308,36 +318,54 @@ function matchesSearch(row: ConnectionRow, search: string): boolean {
       const key = token.slice(0, separator).toLowerCase();
       const value = token.slice(separator + 1).toLowerCase();
       switch (key) {
+        case "process":
+          matched = fields.process.toLowerCase().includes(value);
+          break;
+        case "destination":
+          matched =
+            fields.destination.toLowerCase().includes(value) ||
+            connection.destination.toLowerCase().includes(value);
+          break;
         case "network":
-          matched = connection.network.toLowerCase() === value;
+          matched = fields.network.toLowerCase().includes(value);
           break;
         case "inbound":
-          matched = connection.inbound.toLowerCase().includes(value);
+          matched = fields.inbound.toLowerCase().includes(value);
           break;
         case "inbound.type":
           matched = connection.inboundType.toLowerCase().includes(value);
           break;
+        case "rule":
+          matched = fields.rule.toLowerCase().includes(value);
+          break;
+        case "outbound":
+          matched = fields.outbound.toLowerCase().includes(value);
+          break;
         case "source":
           matched = connection.source.toLowerCase().includes(value);
           break;
-        case "destination":
-          matched = connection.destination.toLowerCase().includes(value);
-          break;
-        case "outbound":
-          matched = connection.outbound.toLowerCase().includes(value);
-          break;
         default:
-          matched = plainMatch(row, token.toLowerCase());
+          matched = matchesPlainQuery(row, fields, token.toLowerCase());
           break;
       }
     } else {
-      matched = plainMatch(row, token.toLowerCase());
+      matched = matchesPlainQuery(row, fields, token.toLowerCase());
     }
     if (!matched) {
       return false;
     }
   }
   return true;
+}
+
+/**
+ * Filter a connection row against the search query across all searchable attributes.
+ */
+export function matchesConnectionSearch(row: ConnectionRow, search: string): boolean {
+  if (search.trim() === "") {
+    return true;
+  }
+  return matchesSearchWithFields(row, extractConnectionFields(row.connection), search);
 }
 
 function compareAscii(left: string, right: string): number {
@@ -478,10 +506,11 @@ export function filterConnectionEntries(
     if (stateFilter === "closed" && row.closedAt === null) {
       continue;
     }
-    if (hasSearch && !matchesSearch(row, search)) {
+    const fields = extractConnectionFields(row.connection);
+    if (hasSearch && !matchesSearchWithFields(row, fields, search)) {
       continue;
     }
-    result.push({ row, fields: extractConnectionFields(row.connection) });
+    result.push({ row, fields });
   }
   return result;
 }

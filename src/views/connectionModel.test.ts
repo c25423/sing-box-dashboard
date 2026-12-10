@@ -19,6 +19,7 @@ import {
   cycleConnectionSort,
   extractConnectionFields,
   getAvailableSortKeys,
+  matchesConnectionSearch,
   parseProcessName,
   prepareConnectionEntries,
   resolveConnectionViewMode,
@@ -330,6 +331,62 @@ describe("dynamic sort keys and cycling", () => {
       key: "outbound",
       direction: "asc",
     });
+  });
+});
+
+describe("matchesConnectionSearch", () => {
+  const sample = makeRow({
+    id: "c1",
+    processInfo: makeProcessInfo({
+      processPath: "/Applications/Safari.app/Contents/MacOS/Safari",
+    }),
+    domain: "api.example.com",
+    destination: "93.184.216.34:443",
+    source: "10.0.0.5:51234",
+    network: "tcp",
+    inbound: "tun-in",
+    inboundType: "tun",
+    rule: "rule_set=geosite-cn",
+    outbound: "proxy-hk",
+  });
+
+  it("matches plain keywords across all 6 attributes regardless of case", () => {
+    expect(matchesConnectionSearch(sample, "")).toBe(true);
+    expect(matchesConnectionSearch(sample, "   ")).toBe(true);
+    expect(matchesConnectionSearch(sample, "safari")).toBe(true);
+    expect(matchesConnectionSearch(sample, "example.com")).toBe(true);
+    expect(matchesConnectionSearch(sample, "93.184")).toBe(true);
+    expect(matchesConnectionSearch(sample, "TCP")).toBe(true);
+    expect(matchesConnectionSearch(sample, "tun-in")).toBe(true);
+    expect(matchesConnectionSearch(sample, "geosite-cn")).toBe(true);
+    expect(matchesConnectionSearch(sample, "PROXY-HK")).toBe(true);
+  });
+
+  it("does not match unparsed directory segments or plain-keyword source IP", () => {
+    expect(matchesConnectionSearch(sample, "Applications")).toBe(false);
+    expect(matchesConnectionSearch(sample, "10.0.0.5")).toBe(false);
+    expect(matchesConnectionSearch(sample, "source:10.0.0.5")).toBe(true);
+  });
+
+  it("supports multi-token AND search and key:value prefix filters", () => {
+    expect(matchesConnectionSearch(sample, "safari tcp proxy-hk")).toBe(true);
+    expect(matchesConnectionSearch(sample, "safari udp")).toBe(false);
+    expect(matchesConnectionSearch(sample, "process:safari network:tc inbound:tun rule:geosite outbound:hk")).toBe(
+      true,
+    );
+    expect(matchesConnectionSearch(sample, "inbound.type:tun destination:example")).toBe(true);
+    expect(matchesConnectionSearch(sample, "process:")).toBe(true);
+  });
+
+  it("falls back to plain matching for colons in host:port or rule values", () => {
+    expect(matchesConnectionSearch(sample, "rule_set=geosite-cn")).toBe(true);
+    const ipv6Row = makeRow({
+      id: "c2",
+      destination: "[2001:db8::1]:443",
+      rule: "domain:example.org",
+    });
+    expect(matchesConnectionSearch(ipv6Row, "2001:db8")).toBe(true);
+    expect(matchesConnectionSearch(ipv6Row, "domain:example.org")).toBe(true);
   });
 });
 
