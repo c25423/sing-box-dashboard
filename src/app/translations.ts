@@ -147,6 +147,7 @@ export const TRANSLATIONS = {
   "By traffic total": { "zh-Hans": "按流量", "zh-Hant": "按流量", "fa": "بر اساس ترافیک", "ru": "По трафику" },
   "Close All Connections": { "zh-Hans": "关闭所有连接", "zh-Hant": "關閉所有連接", "fa": "بستن همه اتصال‌ها", "ru": "Закрыть все подключения" },
   "Search": { "zh-Hans": "搜索", "zh-Hant": "搜索", "fa": "جستجو", "ru": "Поиск" },
+  "Clear search": { "zh-Hans": "清除搜索", "zh-Hant": "清除搜索", "fa": "پاک کردن جستجو", "ru": "Очистить поиск" },
   "Connection tracking requires the Clash API to be configured in the running instance.": {
     "zh-Hans": "连接跟踪需要在运行中的实例中配置 Clash API。",
     "zh-Hant": "連接跟蹤需要在運行中的實例中配置 Clash API。",

@@ -937,15 +937,41 @@ export function Field(props: { label: ReactNode; children: ReactElement<{ id?: s
 
 export function SearchInput(props: { value: string; onChange: (value: string) => void }) {
   const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement>(null);
   return (
     <div className="search-input">
       <Icon name="search" size={14} />
       <input
+        ref={inputRef}
         className="input"
         placeholder={t("Search")}
+        aria-label={t("Search")}
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && props.value !== "") {
+            event.stopPropagation();
+            props.onChange("");
+          }
+        }}
       />
+      {props.value !== "" && (
+        <button
+          type="button"
+          className="search-clear"
+          title={t("Clear search")}
+          aria-label={t("Clear search")}
+          onClick={() => {
+            props.onChange("");
+            inputRef.current?.focus();
+          }}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
     </div>
   );
 }
