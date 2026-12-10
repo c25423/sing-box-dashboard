@@ -1,4 +1,4 @@
-import { Children, cloneElement, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type MouseEventHandler, type PointerEventHandler, type ReactElement, type ReactNode, type RefObject } from "react";
+import { Children, cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type MouseEventHandler, type PointerEventHandler, type ReactElement, type ReactNode, type RefObject, type TransitionEvent, type TransitionEventHandler } from "react";
 import { createPortal } from "react-dom";
 import { encode as encodeQR } from "uqr";
 
@@ -13,10 +13,22 @@ import {
   type ThemePreference,
 } from "../app/context";
 import { showError } from "../app/errorStore";
-import { useDismiss } from "../app/hooks";
+import { useDismiss, useEscapeEntry } from "../app/hooks";
 import { useI18n, type MessageKey } from "../app/i18n";
 import { useLatestRef } from "../app/useLatest";
 import { cx } from "../lib/cx";
+import {
+  beginDetailEnter,
+  canDismissSheetOnEscape,
+  DETAIL_ENTER_FALLBACK_MS,
+  DETAIL_EXIT_FALLBACK_MS,
+  detailDataState,
+  initialDetailPhase,
+  nextDetailPhase,
+  settleDetailPhase,
+  shouldRestoreSheetFocus,
+  type DetailPhase,
+} from "./detailTransition";
 import { Icon, type IconName } from "./Icon";
 
 export function Card(props: { icon?: IconName; title?: ReactNode; actions?: ReactNode; wide?: boolean; className?: string; children?: ReactNode }) {
@@ -1035,6 +1047,7 @@ export function QRCode(props: { value: string }) {
 
 let openDialogCount = 0;
 let openDrawerCount = 0;
+let openOverlayCount = 0;
 
 function syncScrimAttribute() {
   if (openDialogCount > 0) {
@@ -1046,7 +1059,16 @@ function syncScrimAttribute() {
   }
 }
 
-function useShowModal(kind: "dialog" | "drawer", focusSelf = false) {
+export function useModalOverlay() {
+  useLayoutEffect(() => {
+    openOverlayCount += 1;
+    return () => {
+      openOverlayCount -= 1;
+    };
+  }, []);
+}
+
+function useShowModal() {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -1054,25 +1076,14 @@ function useShowModal(kind: "dialog" | "drawer", focusSelf = false) {
       return;
     }
     dialog.showModal();
-    if (kind === "drawer") {
-      openDrawerCount += 1;
-    } else {
-      openDialogCount += 1;
-    }
+    openDialogCount += 1;
     syncScrimAttribute();
-    if (focusSelf) {
-      dialog.focus();
-    }
     return () => {
       dialog.close();
-      if (kind === "drawer") {
-        openDrawerCount -= 1;
-      } else {
-        openDialogCount -= 1;
-      }
+      openDialogCount -= 1;
       syncScrimAttribute();
     };
-  }, [kind, focusSelf]);
+  }, []);
   return ref;
 }
 
@@ -1094,23 +1105,266 @@ function closeOnBackdropPointerDown(
   }
 }
 
-function Drawer(props: { onClose: () => void; ariaLabel: string; children: ReactNode }) {
-  const ref = useShowModal("drawer", true);
+function prefersReducedMotion(): boolean {
   return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+interface DetailStageContextValue {
+  container: HTMLElement | null;
+  onActiveChange: (delta: number) => void;
+}
+
+const DetailStageContext = createContext<DetailStageContextValue>({
+  container: null,
+  onActiveChange: () => {},
+});
+
+export function DetailStageProvider(props: {
+  container: HTMLElement | null;
+  onActiveChange: (delta: number) => void;
+  children: ReactNode;
+}) {
+  const { container, onActiveChange } = props;
+  const value = useMemo(
+    () => ({ container, onActiveChange }),
+    [container, onActiveChange],
+  );
+  return (
+    <DetailStageContext.Provider value={value}>
+      {props.children}
+    </DetailStageContext.Provider>
+  );
+}
+
+function useDetailTransition(open: boolean) {
+  const [phase, setPhase] = useState<DetailPhase>(() => initialDetailPhase(open));
+
+  useLayoutEffect(() => {
+    setPhase((prev) => nextDetailPhase(prev, open, prefersReducedMotion()));
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (phase !== "entering") {
+      return;
+    }
+    let frame1 = 0;
+    let frame2 = 0;
+    // Double-rAF guarantees frame 0 paints off-screen before flipping to open to trigger the CSS transition.
+    frame1 = window.requestAnimationFrame(() => {
+      frame2 = window.requestAnimationFrame(() => {
+        setPhase(beginDetailEnter);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(frame1);
+      window.cancelAnimationFrame(frame2);
+    };
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== "opening" && phase !== "closing") {
+      return;
+    }
+    const timeoutMs = phase === "opening" ? DETAIL_ENTER_FALLBACK_MS : DETAIL_EXIT_FALLBACK_MS;
+    const timer = window.setTimeout(() => {
+      setPhase(settleDetailPhase);
+    }, timeoutMs);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
+  const onTransitionEnd = useCallback((event: TransitionEvent<HTMLElement>) => {
+    if (event.target === event.currentTarget && event.propertyName === "transform") {
+      setPhase(settleDetailPhase);
+    }
+  }, []);
+
+  return { phase, onTransitionEnd };
+}
+
+function Drawer(props: {
+  phase: Exclude<DetailPhase, "closed">;
+  onClose: () => void;
+  onTransitionEnd: TransitionEventHandler<HTMLDialogElement>;
+  ariaLabel: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const scrimActive = props.phase === "opening" || props.phase === "open";
+  const closing = props.phase === "closing";
+
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) {
+      return;
+    }
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+    dialog.focus({ preventScroll: true });
+    return () => {
+      if (dialog.open) {
+        dialog.close();
+      }
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (props.phase === "opening" && ref.current) {
+      ref.current.scrollTop = 0;
+    }
+  }, [props.phase]);
+
+  useLayoutEffect(() => {
+    if (!scrimActive) {
+      return;
+    }
+    openDrawerCount += 1;
+    syncScrimAttribute();
+    return () => {
+      openDrawerCount -= 1;
+      syncScrimAttribute();
+    };
+  }, [scrimActive]);
+
+  return createPortal(
     <dialog
       ref={ref}
       className="drawer"
+      data-state={detailDataState(props.phase)}
       aria-label={props.ariaLabel}
       tabIndex={-1}
+      inert={closing ? true : undefined}
+      onTransitionEnd={props.onTransitionEnd}
       onCancel={(event) => {
         event.preventDefault();
-        props.onClose();
+        if (!closing) {
+          props.onClose();
+        }
       }}
-      onPointerDown={(event) => closeOnBackdropPointerDown(event, props.onClose)}
+      onPointerDown={(event) => {
+        if (!closing) {
+          closeOnBackdropPointerDown(event, props.onClose);
+        }
+      }}
     >
       {props.children}
-    </dialog>
+    </dialog>,
+    document.body,
   );
+}
+
+function MobileDetailSheet(props: {
+  phase: Exclude<DetailPhase, "closed">;
+  backLabel: string;
+  title: ReactNode;
+  accessory?: ReactNode;
+  subtitle?: ReactNode;
+  onClose: () => void;
+  onTransitionEnd: TransitionEventHandler<HTMLDivElement>;
+  children: ReactNode;
+}) {
+  const stage = useContext(DetailStageContext);
+  const ref = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const restoreFrameRef = useRef(0);
+  const active = props.phase !== "closing";
+
+  useLayoutEffect(() => {
+    if (!active || stage.container === null) {
+      return;
+    }
+    stage.onActiveChange(1);
+    return () => stage.onActiveChange(-1);
+  }, [active, stage]);
+
+  useLayoutEffect(() => {
+    const sheet = ref.current;
+    if (!active || !sheet) {
+      return;
+    }
+    if (restoreFrameRef.current !== 0) {
+      window.cancelAnimationFrame(restoreFrameRef.current);
+      restoreFrameRef.current = 0;
+    }
+    const current = document.activeElement;
+    if (current instanceof HTMLElement && current !== document.body && !sheet.contains(current)) {
+      previousFocusRef.current = current;
+    }
+    sheet.focus({ preventScroll: true });
+    return () => {
+      const previous = previousFocusRef.current;
+      if (!previous) {
+        return;
+      }
+      // Defer to the next frame so `<main inert>` clears first and StrictMode's
+      // synchronous double-mount cancels the pending restore cleanly.
+      restoreFrameRef.current = window.requestAnimationFrame(() => {
+        restoreFrameRef.current = 0;
+        previousFocusRef.current = null;
+        const activeElement = document.activeElement;
+        if (
+          shouldRestoreSheetFocus({
+            previousConnected: previous.isConnected,
+            activeIsNullOrBody: activeElement === null || activeElement === document.body,
+            activeInsideSheet: activeElement !== null && sheet.contains(activeElement),
+          })
+        ) {
+          previous.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, [active]);
+
+  useLayoutEffect(() => {
+    if (props.phase === "opening" && ref.current) {
+      ref.current.scrollTop = 0;
+    }
+  }, [props.phase]);
+
+  useEscapeEntry(active, props.onClose, () =>
+    canDismissSheetOnEscape({ openDialogCount, openOverlayCount }),
+  );
+
+  const ariaLabel = typeof props.title === "string" ? props.title : props.backLabel;
+  const sheet = (
+    <div
+      ref={ref}
+      className={cx("detail-sheet", stage.container === null && "fallback")}
+      data-state={detailDataState(props.phase)}
+      role="region"
+      aria-label={ariaLabel}
+      tabIndex={-1}
+      inert={!active ? true : undefined}
+      onTransitionEnd={props.onTransitionEnd}
+    >
+      <div className="detail-sheet-content">
+        <div className="page-header">
+          <button
+            type="button"
+            className="back-button"
+            aria-label={props.backLabel}
+            onClick={() => {
+              if (active) {
+                props.onClose();
+              }
+            }}
+          >
+            <Icon name="arrow_back" size={20} />
+          </button>
+          <h1 className="page-title">{props.title}</h1>
+          {props.accessory && <div className="actions">{props.accessory}</div>}
+        </div>
+        {props.subtitle}
+        {props.children}
+      </div>
+    </div>
+  );
+
+  return stage.container !== null ? createPortal(sheet, stage.container) : sheet;
 }
 
 function reactNodeText(node: ReactNode): string {
@@ -1124,7 +1378,7 @@ function reactNodeText(node: ReactNode): string {
 }
 
 export function Dialog(props: { onClose: () => void; className?: string; children: ReactNode }) {
-  const ref = useShowModal("dialog");
+  const ref = useShowModal();
   let accessibleName = "Dialog";
   for (const child of Children.toArray(props.children)) {
     if (
@@ -1139,7 +1393,7 @@ export function Dialog(props: { onClose: () => void; className?: string; childre
       }
     }
   }
-  return (
+  return createPortal(
     <dialog
       ref={ref}
       className={props.className ? `dialog ${props.className}` : "dialog"}
@@ -1151,11 +1405,13 @@ export function Dialog(props: { onClose: () => void; className?: string; childre
       onPointerDown={(event) => closeOnBackdropPointerDown(event, props.onClose)}
     >
       {props.children}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }
 
 export function DetailShell(props: {
+  open?: boolean;
   backLabel: string;
   title: ReactNode;
   accessory?: ReactNode;
@@ -1163,33 +1419,81 @@ export function DetailShell(props: {
   onClose: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const isMobile = useIsMobile();
+  const open = props.open ?? true;
+  const { phase, onTransitionEnd } = useDetailTransition(open);
+  const snapshotRef = useRef<{
+    backLabel: string;
+    title: ReactNode;
+    accessory?: ReactNode;
+    subtitle?: ReactNode;
+    children: ReactNode;
+  } | null>(null);
+
+  if (open) {
+    snapshotRef.current = {
+      backLabel: props.backLabel,
+      title: props.title,
+      accessory: props.accessory,
+      subtitle: props.subtitle,
+      children: props.children,
+    };
+  }
+
+  useEffect(() => {
+    if (phase === "closed" && !open) {
+      snapshotRef.current = null;
+    }
+  }, [phase, open]);
+
+  if (phase === "closed" || snapshotRef.current === null) {
+    return null;
+  }
+
+  const content = snapshotRef.current;
+
   if (isMobile) {
     return (
-      <div className="page">
-        <div className="page-header">
-          <button type="button" className="back-button" aria-label={props.backLabel} onClick={props.onClose}>
-            <Icon name="arrow_back" size={20} />
-          </button>
-          <h1 className="page-title">{props.title}</h1>
-          {props.accessory && <div className="actions">{props.accessory}</div>}
-        </div>
-        {props.subtitle}
-        {props.children}
-      </div>
+      <MobileDetailSheet
+        phase={phase}
+        backLabel={content.backLabel}
+        title={content.title}
+        accessory={content.accessory}
+        subtitle={content.subtitle}
+        onClose={props.onClose}
+        onTransitionEnd={onTransitionEnd}
+      >
+        {content.children}
+      </MobileDetailSheet>
     );
   }
+
   return (
     <Drawer
+      phase={phase}
       onClose={props.onClose}
-      ariaLabel={typeof props.title === "string" ? props.title : props.backLabel}
+      onTransitionEnd={onTransitionEnd}
+      ariaLabel={typeof content.title === "string" ? content.title : content.backLabel}
     >
-      <h3>
-        {props.title}
-        {props.accessory && <span style={{ marginInlineStart: "auto" }}>{props.accessory}</span>}
-      </h3>
-      {props.subtitle}
-      {props.children}
+      <div className="drawer-header">
+        <h3>{content.title}</h3>
+        {content.accessory && <span className="drawer-accessory">{content.accessory}</span>}
+        <IconButton
+          className="drawer-close"
+          title={t("Close")}
+          aria-label={t("Close")}
+          onClick={() => {
+            if (phase !== "closing") {
+              props.onClose();
+            }
+          }}
+        >
+          <Icon name="close" size={16} />
+        </IconButton>
+      </div>
+      {content.subtitle}
+      {content.children}
     </Drawer>
   );
 }

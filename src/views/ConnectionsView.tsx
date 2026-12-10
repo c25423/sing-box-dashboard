@@ -12,13 +12,14 @@ import {
   type ConnectionSortMode,
   type ConnectionStateFilter,
 } from "../app/connectionPreferences";
-import { useApi, useIsMobile } from "../app/context";
+import { useApi } from "../app/context";
 import { showError } from "../app/errorStore";
 import { useI18n, type MessageKey } from "../app/i18n";
 import { Icon } from "../components/Icon";
 import { PageHeader } from "../components/PageHeader";
 import { StreamStates } from "../components/StreamBanner";
 import { Badge, Button, DataLine, DetailSection, DetailShell, MenuItem, MenuLabel, OthersMenu, SearchInput } from "../components/ui";
+import { cx } from "../lib/cx";
 import styles from "./ConnectionsView.module.css";
 
 const STATE_OPTIONS: { value: ConnectionStateFilter; label: MessageKey }[] = [
@@ -43,7 +44,6 @@ export function ConnectionsView() {
   const api = useApi();
   const { t } = useI18n();
   const connections = useStream(api.connections);
-  const isMobile = useIsMobile();
   const [stateFilter, setStateFilter] = useState<ConnectionStateFilter>(loadConnectionStateFilter);
   const [sortMode, setSortMode] = useState<ConnectionSortMode>(loadConnectionSortMode);
   const [search, setSearch] = useState("");
@@ -93,24 +93,6 @@ export function ConnectionsView() {
 
   const detailRow = detailId !== null ? (connections.data.rows.get(detailId) ?? null) : null;
   const detailActive = detailRow?.closedAt === null;
-  const detail = detailRow && (
-    <DetailShell
-      backLabel={t("Connections")}
-      title={t("Connection")}
-      accessory={
-        <Badge tone={detailActive ? "good" : "danger"}>
-          {detailActive ? t("Active") : t("Closed")}
-        </Badge>
-      }
-      onClose={() => setDetailId(null)}
-    >
-      <ConnectionDetailBody row={detailRow} onClose={() => setDetailId(null)} />
-    </DetailShell>
-  );
-
-  if (isMobile && detail) {
-    return detail;
-  }
 
   return (
     <div className="page">
@@ -174,14 +156,39 @@ export function ConnectionsView() {
         </div>
       )}
       {rows.slice(0, 500).map((row) => (
-        <ConnectionRowView key={row.connection.id} row={row} onOpen={setDetailId} />
+        <ConnectionRowView
+          key={row.connection.id}
+          row={row}
+          selected={row.connection.id === detailId}
+          onOpen={setDetailId}
+        />
       ))}
       {rows.length > 500 && (
         <div className="hint" style={{ textAlign: "center", padding: 8 }}>
           {t("Showing first {limit} of {count} connections", { limit: 500, count: rows.length })}
         </div>
       )}
-      {detail}
+      <DetailShell
+        open={detailRow !== null}
+        backLabel={t("Connections")}
+        title={t("Connection")}
+        accessory={
+          detailRow && (
+            <Badge tone={detailActive ? "good" : "danger"}>
+              {detailActive ? t("Active") : t("Closed")}
+            </Badge>
+          )
+        }
+        onClose={() => setDetailId(null)}
+      >
+        {detailRow && (
+          <ConnectionDetailBody
+            key={detailRow.connection.id}
+            row={detailRow}
+            onClose={() => setDetailId(null)}
+          />
+        )}
+      </DetailShell>
     </div>
   );
 }
@@ -243,6 +250,7 @@ function plainMatch(row: ConnectionRow, query: string): boolean {
 
 const ConnectionRowView = memo(function ConnectionRowView(props: {
   row: ConnectionRow;
+  selected: boolean;
   onOpen: (id: string) => void;
 }) {
   const { t } = useI18n();
@@ -251,7 +259,12 @@ const ConnectionRowView = memo(function ConnectionRowView(props: {
   const active = row.closedAt === null;
   const chain = [...connection.chainList].reverse();
   return (
-    <button type="button" className={styles.connectionRow} onClick={() => props.onOpen(connection.id)}>
+    <button
+      type="button"
+      className={cx(styles.connectionRow, props.selected && styles.selected)}
+      aria-expanded={props.selected}
+      onClick={() => props.onOpen(connection.id)}
+    >
       <div className={styles.head}>
         <Badge>{connection.network.toUpperCase()}</Badge>
         <span className={styles.destination}>{connection.domain || connection.destination}</span>

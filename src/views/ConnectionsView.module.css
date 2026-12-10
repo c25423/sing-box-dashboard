@@ -11,11 +11,31 @@
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  transition: border-color var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .connection-row:hover {
   border-color: var(--border-strong);
+}
+
+.connection-row:active {
+  background: var(--inset);
+}
+
+.connection-row:focus {
+  outline: none;
+}
+
+.connection-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.connection-row.selected {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .head {

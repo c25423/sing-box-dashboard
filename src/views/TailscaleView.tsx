@@ -3,7 +3,7 @@ import { useState, type DragEvent } from "react";
 import { formatRelativeTime, isHttpUrl, type DelayTone } from "../api/format";
 import { useStream } from "../api/stream";
 import { useSupportsCapability } from "../app/capabilities";
-import { navigate, useApi, useIsMobile, useNow } from "../app/context";
+import { navigate, useApi, useNow } from "../app/context";
 import { showError } from "../app/errorStore";
 import { useStreamingAction } from "../app/hooks";
 import { useI18n, type Translate } from "../app/i18n";
@@ -45,7 +45,6 @@ export function TailscaleEndpointView(props: { tag: string }) {
   const api = useApi();
   const { t } = useI18n();
   const tailscale = useStream(api.tailscale);
-  const isMobile = useIsMobile();
   const [peerDetail, setPeerDetail] = useState<string | null>(null);
   const [exitPickerOpen, setExitPickerOpen] = useState(false);
   const [authQROpen, setAuthQROpen] = useState(false);
@@ -94,40 +93,37 @@ export function TailscaleEndpointView(props: { tag: string }) {
     </>
   );
 
-  const detail = endpoint && detailPeer && (
+  const detail = (
     <DetailShell
+      open={endpoint !== undefined && detailPeer !== undefined}
       backLabel="Tailscale"
-      title={peerDisplayName(detailPeer)}
+      title={detailPeer ? peerDisplayName(detailPeer) : ""}
       accessory={
-        <Badge tone={detailPeer.online ? "good" : "neutral"}>
-          {detailPeer.online ? t("Connected") : t("Not connected")}
-        </Badge>
+        detailPeer && (
+          <Badge tone={detailPeer.online ? "good" : "neutral"}>
+            {detailPeer.online ? t("Connected") : t("Not connected")}
+          </Badge>
+        )
       }
       onClose={() => setPeerDetail(null)}
     >
-      <PeerDetailBody
-        endpoint={endpoint}
-        peer={detailPeer}
-        isSelf={peerDetail === "self"}
-        onClose={() => setPeerDetail(null)}
-        onConnectSSH={() => ssh.connect(detailPeer)}
-        onEditSSH={() => ssh.prompt(detailPeer)}
-        onPickFiles={detailCanSendFiles ? () => taildrop.pick(detailPeer) : undefined}
-        onDropFiles={
-          detailCanSendFiles ? (files) => taildrop.send(detailPeer, files) : undefined
-        }
-      />
+      {endpoint && detailPeer && (
+        <PeerDetailBody
+          key={detailPeer.stableID}
+          endpoint={endpoint}
+          peer={detailPeer}
+          isSelf={peerDetail === "self"}
+          onClose={() => setPeerDetail(null)}
+          onConnectSSH={() => ssh.connect(detailPeer)}
+          onEditSSH={() => ssh.prompt(detailPeer)}
+          onPickFiles={detailCanSendFiles ? () => taildrop.pick(detailPeer) : undefined}
+          onDropFiles={
+            detailCanSendFiles ? (files) => taildrop.send(detailPeer, files) : undefined
+          }
+        />
+      )}
     </DetailShell>
   );
-
-  if (isMobile && detail) {
-    return (
-      <>
-        {detail}
-        {dialogs}
-      </>
-    );
-  }
 
   return (
     <div className="page">

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
@@ -14,7 +15,7 @@ import { useLatestRef } from "../app/useLatest";
 import { Icon } from "../components/Icon";
 import { SYMBOL_BAR_HEIGHT } from "../components/TerminalSymbolBar";
 import { TerminalSessionLayout } from "../components/TerminalSessionLayout";
-import { EmptyState, IconButton, MenuItem, OthersMenu, SubMenu } from "../components/ui";
+import { EmptyState, IconButton, MenuItem, OthersMenu, SubMenu, useModalOverlay } from "../components/ui";
 import {
   armModifier,
   consumeArmed,
@@ -116,7 +117,8 @@ export function TerminalOverlay(props: {
   initialSession: SSHSessionOptions;
   onClose: () => void;
 }) {
-  return (
+  useModalOverlay();
+  return createPortal(
     <div className={styles.terminalOverlay}>
       <div className="page page-full terminal-page">
         <TerminalContainer
@@ -125,7 +127,8 @@ export function TerminalOverlay(props: {
           onClose={props.onClose}
         />
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

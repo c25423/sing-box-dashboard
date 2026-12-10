@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import type { DaemonApi } from "../api/daemon";
 import { formatBytes, formatRelativeTime } from "../api/format";
@@ -546,7 +547,7 @@ export function useTaildropSend(tag: string) {
     input.click();
   };
 
-  const element = (
+  const element = createPortal(
     <input
       ref={inputRef}
       className={styles.fileInput}
@@ -559,7 +560,8 @@ export function useTaildropSend(tag: string) {
           send(peer, Array.from(event.target.files ?? []));
         }
       }}
-    />
+    />,
+    document.body,
   );
 
   return { send, pick, element };

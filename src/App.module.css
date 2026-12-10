@@ -151,12 +151,23 @@
   color: var(--text-faint);
 }
 
+.content-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .content {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: none;
+  isolation: isolate;
 }
 
 .nav-item:active {
@@ -214,7 +225,7 @@
   min-width: 0;
 }
 
-.content-column > .content {
+.content-column > .content-stage {
   flex: 1;
   min-height: 0;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   loadServersState,
@@ -48,7 +48,7 @@ import {
 } from "./components/DesktopToolbar";
 import { Icon, type IconName } from "./components/Icon";
 import { ToolbarSlotsProvider } from "./components/PageHeader";
-import { Brand, Button, Dialog, IconButton, Spinner, StateDot } from "./components/ui";
+import { Brand, Button, DetailStageProvider, Dialog, IconButton, Spinner, StateDot } from "./components/ui";
 import { SSH_DEFAULT_TERMINAL_TYPE, SSH_DEFAULT_USERNAME } from "./lib/tailscaleSSH";
 import { loadStoredString, saveStoredString } from "./lib/storage";
 import { ConnectionErrorView } from "./views/ConnectionErrorView";
@@ -692,6 +692,11 @@ function ShellContent(props: ShellProps & { onRetry: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [leadSlot, setLeadSlot] = useState<HTMLElement | null>(null);
   const [endSlot, setEndSlot] = useState<HTMLElement | null>(null);
+  const [detailStage, setDetailStage] = useState<HTMLElement | null>(null);
+  const [mobileDetailCount, setMobileDetailCount] = useState(0);
+  const onDetailStageActiveChange = useCallback((delta: number) => {
+    setMobileDetailCount((count) => Math.max(0, count + delta));
+  }, []);
   const reportedFatalError = useRef<string | null>(null);
 
   const serviceStatusType = serviceStatus.data.status?.status;
@@ -865,69 +870,73 @@ function ShellContent(props: ShellProps & { onRetry: () => void }) {
   );
 
   const mainContent = (
-    <main className={styles.content}>
-      {route.page === "overview" && <OverviewView />}
-      {route.page === "groups" && <GroupsView />}
-      {route.page === "connections" && <ConnectionsView />}
-      {route.page === "logs" && <LogsView />}
-      {route.page === "tools" && <ToolsView />}
-      {route.page === "tools/network-quality" && <NetworkQualityView />}
-      {route.page === "tools/stun" && <STUNTestView />}
-      {route.page === "tools/tailscale" && <TailscaleEndpointView tag={route.tag} />}
-      {route.page === "tools/tailscale/taildrop" && <TaildropView tag={route.tag} />}
-      {route.page === "tools/usbip" && <UsbipView tag={route.tag} />}
-      {route.page === "tools/openconnect" && <OpenConnectView tag={route.tag} />}
-      {route.page === "tools/openvpn" && <OpenVPNView tag={route.tag} />}
-      {route.page === "tools/crash-reports" && <CrashReportListView />}
-      {route.page === "tools/crash-reports/detail" && (
-        <CrashReportDetailView name={route.name} crashedAt={route.crashedAt} />
-      )}
-      {route.page === "tools/crash-reports/file" && (
-        <CrashReportFileView name={route.name} file={route.file} crashedAt={route.crashedAt} />
-      )}
-      {route.page === "tools/oom-reports" && <OOMReportListView />}
-      {route.page === "tools/oom-reports/detail" && (
-        <OOMReportDetailView name={route.name} recordedAt={route.recordedAt} />
-      )}
-      {route.page === "tools/oom-reports/file" && (
-        <OOMReportFileView name={route.name} file={route.file} recordedAt={route.recordedAt} />
-      )}
-      {route.page === "tools/power-reports" && <PowerReportListView />}
-      {route.page === "tools/power-reports/detail" && (
-        <PowerReportDetailView name={route.name} recordedAt={route.recordedAt} />
-      )}
-      {route.page === "tools/power-reports/file" && (
-        <PowerReportFileView name={route.name} file={route.file} recordedAt={route.recordedAt} />
-      )}
-      {route.page === "settings" && <SettingsView />}
-      {route.page === "settings/app" && (
-        <AppSettingsView
-          theme={props.theme}
-          onThemeChange={props.onThemeChange}
-          accent={props.accent}
-          onAccentChange={props.onAccentChange}
-        />
-      )}
-      {route.page === "settings/core" && <CoreView />}
-      {route.page === "settings/preferences" && (
-        <PreferencesView
-          theme={props.theme}
-          onThemeChange={props.onThemeChange}
-          accent={props.accent}
-          onAccentChange={props.onAccentChange}
-        />
-      )}
-      {route.page === "settings/preferences/terminal" && <TerminalConfigurationView />}
-      {route.page === "settings/preferences/terminal/theme" && (
-        <TerminalThemePickerView scheme={route.scheme} />
-      )}
-      {route.page === "settings/preferences/terminal/custom" && (
-        <TerminalThemeEditorView scheme={route.scheme} />
-      )}
-      {route.page === "settings/servers" && (
-        <ServersView serversState={props.serversState} onServersChange={props.onServersChange} />
-      )}
-    </main>
+    <div className={styles.contentStage} ref={setDetailStage}>
+      <DetailStageProvider container={detailStage} onActiveChange={onDetailStageActiveChange}>
+        <main className={styles.content} inert={mobileDetailCount > 0 ? true : undefined}>
+          {route.page === "overview" && <OverviewView />}
+          {route.page === "groups" && <GroupsView />}
+          {route.page === "connections" && <ConnectionsView />}
+          {route.page === "logs" && <LogsView />}
+          {route.page === "tools" && <ToolsView />}
+          {route.page === "tools/network-quality" && <NetworkQualityView />}
+          {route.page === "tools/stun" && <STUNTestView />}
+          {route.page === "tools/tailscale" && <TailscaleEndpointView tag={route.tag} />}
+          {route.page === "tools/tailscale/taildrop" && <TaildropView tag={route.tag} />}
+          {route.page === "tools/usbip" && <UsbipView tag={route.tag} />}
+          {route.page === "tools/openconnect" && <OpenConnectView tag={route.tag} />}
+          {route.page === "tools/openvpn" && <OpenVPNView tag={route.tag} />}
+          {route.page === "tools/crash-reports" && <CrashReportListView />}
+          {route.page === "tools/crash-reports/detail" && (
+            <CrashReportDetailView name={route.name} crashedAt={route.crashedAt} />
+          )}
+          {route.page === "tools/crash-reports/file" && (
+            <CrashReportFileView name={route.name} file={route.file} crashedAt={route.crashedAt} />
+          )}
+          {route.page === "tools/oom-reports" && <OOMReportListView />}
+          {route.page === "tools/oom-reports/detail" && (
+            <OOMReportDetailView name={route.name} recordedAt={route.recordedAt} />
+          )}
+          {route.page === "tools/oom-reports/file" && (
+            <OOMReportFileView name={route.name} file={route.file} recordedAt={route.recordedAt} />
+          )}
+          {route.page === "tools/power-reports" && <PowerReportListView />}
+          {route.page === "tools/power-reports/detail" && (
+            <PowerReportDetailView name={route.name} recordedAt={route.recordedAt} />
+          )}
+          {route.page === "tools/power-reports/file" && (
+            <PowerReportFileView name={route.name} file={route.file} recordedAt={route.recordedAt} />
+          )}
+          {route.page === "settings" && <SettingsView />}
+          {route.page === "settings/app" && (
+            <AppSettingsView
+              theme={props.theme}
+              onThemeChange={props.onThemeChange}
+              accent={props.accent}
+              onAccentChange={props.onAccentChange}
+            />
+          )}
+          {route.page === "settings/core" && <CoreView />}
+          {route.page === "settings/preferences" && (
+            <PreferencesView
+              theme={props.theme}
+              onThemeChange={props.onThemeChange}
+              accent={props.accent}
+              onAccentChange={props.onAccentChange}
+            />
+          )}
+          {route.page === "settings/preferences/terminal" && <TerminalConfigurationView />}
+          {route.page === "settings/preferences/terminal/theme" && (
+            <TerminalThemePickerView scheme={route.scheme} />
+          )}
+          {route.page === "settings/preferences/terminal/custom" && (
+            <TerminalThemeEditorView scheme={route.scheme} />
+          )}
+          {route.page === "settings/servers" && (
+            <ServersView serversState={props.serversState} onServersChange={props.onServersChange} />
+          )}
+        </main>
+      </DetailStageProvider>
+    </div>
   );
 
   return (

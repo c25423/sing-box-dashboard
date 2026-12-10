@@ -85,8 +85,13 @@ export function useTerminalConfig(): TerminalConfig {
 
 const escapeStack: (() => void)[] = [];
 
-function useEscapeEntry(active: boolean, onDismiss: () => void) {
+export function useEscapeEntry(
+  active: boolean,
+  onDismiss: () => void,
+  canDismiss?: () => boolean,
+) {
   const dismissRef = useLatestRef(onDismiss);
+  const canDismissRef = useLatestRef(canDismiss);
   useEffect(() => {
     if (!active) {
       return;
@@ -94,7 +99,12 @@ function useEscapeEntry(active: boolean, onDismiss: () => void) {
     const entry = () => dismissRef.current();
     escapeStack.push(entry);
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && escapeStack[escapeStack.length - 1] === entry) {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        escapeStack[escapeStack.length - 1] === entry &&
+        (canDismissRef.current === undefined || canDismissRef.current())
+      ) {
         event.preventDefault();
         entry();
       }
@@ -107,7 +117,7 @@ function useEscapeEntry(active: boolean, onDismiss: () => void) {
       }
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [active, dismissRef]);
+  }, [active, dismissRef, canDismissRef]);
 }
 
 export function useDismiss(

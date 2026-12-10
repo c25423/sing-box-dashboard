@@ -111,6 +111,7 @@
 
   --z-sticky-header: 10;
   --z-menu: 100;
+  --z-detail-sheet: 150;
   --z-pill: 200;
   --z-statusbar: 300;
   --z-scrim: 400;
@@ -450,20 +451,6 @@ a:hover {
 @keyframes fade-in {
   from {
     opacity: 0;
-  }
-}
-
-@keyframes slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
-}
-
-@keyframes slide-in-rtl {
-  from {
-    opacity: 0;
-    transform: translateX(-24px);
   }
 }
 

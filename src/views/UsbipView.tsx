@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 
 import { type DelayTone } from "../api/format";
 import { useStream } from "../api/stream";
-import { useApi, useIsMobile, useNavigationGuard } from "../app/context";
+import { useApi, useNavigationGuard } from "../app/context";
 import { showError } from "../app/errorStore";
 import { useDismiss } from "../app/hooks";
 import { useI18n, type MessageKey, type Translate } from "../app/i18n";
@@ -42,7 +42,6 @@ import { cx } from "../lib/cx";
 export function UsbipView(props: { tag: string }) {
   const api = useApi();
   const { t } = useI18n();
-  const isMobile = useIsMobile();
   const usbip = useStream(api.usbip);
   const provider = useUsbipProvider(api, props.tag);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
@@ -58,19 +57,16 @@ export function UsbipView(props: { tag: string }) {
 
   const rows = server ? mergeDeviceRows(server, provider, t) : [];
   const selected = detailKey !== null ? (rows.find((row) => row.key === detailKey && row.descriptor) ?? null) : null;
-  const detail = selected && (
+  const detail = (
     <DetailShell
+      open={selected !== null}
       backLabel={t("USB/IP")}
-      title={selected.name}
+      title={selected?.name ?? ""}
       onClose={() => setDetailKey(null)}
     >
-      <UsbDeviceDetailBody row={selected} />
+      {selected && <UsbDeviceDetailBody key={selected.key} row={selected} />}
     </DetailShell>
   );
-
-  if (isMobile && detail) {
-    return detail;
-  }
 
   return (
     <div className="page">

@@ -1072,7 +1072,7 @@ button.settings-row:focus-visible {
   max-width: 92vw;
   height: auto;
   max-height: none;
-  padding: var(--space-24) var(--space-24);
+  padding: var(--space-24);
   margin: 0;
   margin-inline-start: auto;
   overflow-y: auto;
@@ -1083,27 +1083,121 @@ button.settings-row:focus-visible {
   border: 0;
   border-inline-start: 1px solid var(--border);
   box-shadow: var(--shadow-overlay);
-  animation: slide-in 0.18s ease;
+  transform: translateX(0);
+  transition:
+    transform 0.24s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.24s cubic-bezier(0.2, 0, 0, 1);
 }
 
 .drawer::backdrop {
   background: var(--scrim);
+  opacity: 1;
+  transition: opacity 0.24s cubic-bezier(0.2, 0, 0, 1);
 }
 
-[dir="rtl"] .drawer {
-  animation-name: slide-in-rtl;
+.drawer[data-state="entering"],
+.drawer[data-state="closing"] {
+  box-shadow: 0 12px 48px transparent;
+  transform: translateX(100%);
 }
 
-.drawer h3 {
+.drawer[data-state="entering"]::backdrop,
+.drawer[data-state="closing"]::backdrop {
+  opacity: 0;
+}
+
+.drawer[data-state="closing"] {
+  pointer-events: none;
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.drawer[data-state="closing"]::backdrop {
+  transition: opacity 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+[dir="rtl"] .drawer[data-state="entering"],
+[dir="rtl"] .drawer[data-state="closing"] {
+  transform: translateX(-100%);
+}
+
+:root:not([dir="rtl"]) body[data-platform="win32"] .drawer,
+:root:not([dir="rtl"]) body[data-platform="linux"] .drawer {
+  padding-top: var(--space-56);
+}
+
+[dir="rtl"] body[data-platform="darwin"] .drawer {
+  padding-top: var(--space-40);
+}
+
+.drawer-header {
   display: flex;
   gap: var(--space-8);
   align-items: center;
   margin: 0 0 var(--space-4);
 }
 
+.drawer-header h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.drawer-accessory {
+  flex-shrink: 0;
+}
+
+.drawer-close {
+  margin-inline-end: calc(var(--space-6) * -1);
+}
+
 .drawer-section {
   margin: var(--space-20) 0 var(--space-6);
   color: var(--text-faint);
+}
+
+.detail-sheet {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-detail-sheet);
+  overflow-y: auto;
+  overscroll-behavior: none;
+  outline: none;
+  background: var(--bg);
+  box-shadow: var(--shadow-overlay);
+  transform: translateX(0);
+  transition:
+    transform 0.24s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.24s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.detail-sheet.fallback {
+  position: fixed;
+  z-index: var(--z-drawer);
+}
+
+.detail-sheet[data-state="entering"],
+.detail-sheet[data-state="closing"] {
+  box-shadow: 0 12px 48px transparent;
+  transform: translateX(100%);
+}
+
+.detail-sheet[data-state="closing"] {
+  pointer-events: none;
+  transition:
+    transform 0.18s cubic-bezier(0.2, 0, 0, 1),
+    box-shadow 0.18s cubic-bezier(0.2, 0, 0, 1);
+}
+
+[dir="rtl"] .detail-sheet[data-state="entering"],
+[dir="rtl"] .detail-sheet[data-state="closing"] {
+  transform: translateX(-100%);
+}
+
+.detail-sheet-content {
+  padding: var(--space-20) var(--space-16) calc(var(--space-40) + env(safe-area-inset-bottom));
 }
 
 .detail-card {
@@ -1328,13 +1422,6 @@ button.settings-row:focus-visible {
       height: 28px;
     }
 
-  .drawer {
-      width: 100%;
-      max-width: 100%;
-      padding: var(--space-20) var(--space-16) calc(var(--space-20) + env(safe-area-inset-bottom));
-      border-inline-start: 0;
-    }
-
   .dialog {
       max-width: calc(100% - 28px);
       max-height: 88dvh;
@@ -1352,4 +1439,15 @@ button.settings-row:focus-visible {
   .input, .select {
       font-size: var(--text-lg);
     }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer,
+  .drawer::backdrop,
+  .drawer[data-state="closing"],
+  .drawer[data-state="closing"]::backdrop,
+  .detail-sheet,
+  .detail-sheet[data-state="closing"] {
+    transition: none;
+  }
 }
