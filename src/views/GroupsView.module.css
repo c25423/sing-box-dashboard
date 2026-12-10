@@ -1,6 +1,8 @@
 .group-layout {
   --group-gap: var(--space-8);
   --item-gap: var(--space-8);
+
+  /* Reserves room for the inline latency button and gap alongside the outbound name. */
   --item-min-width: 230px;
 }
 
@@ -164,7 +166,7 @@
   -webkit-touch-callout: none;
 }
 
-.group-item.selectable:not(.selected):hover,
+.group-item.selectable:not(.selected, :has(.delay-button:hover)):hover,
 .group-item.selectable:not(.selected):has(.item-select:active) {
   border-color: var(--border-strong);
 }
@@ -220,28 +222,6 @@
 
 .group-item.selected .item-tag {
   color: var(--text);
-}
-
-.delay-text {
-  flex-shrink: 0;
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  direction: ltr;
-  unicode-bidi: isolate;
-}
-
-.delay-text.good {
-  color: var(--good);
-}
-
-.delay-text.medium {
-  color: var(--medium);
-}
-
-.delay-text.bad {
-  color: var(--bad);
 }
 
 .delay-button {
@@ -305,6 +285,36 @@
 .delay-button:disabled:not(.testing) {
   cursor: default;
   opacity: 0.45;
+}
+
+.delay-button.good {
+  color: var(--good);
+  background: var(--good-soft);
+}
+
+.delay-button.medium {
+  color: var(--medium);
+  background: var(--medium-soft);
+}
+
+.delay-button.bad {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.delay-button.failed {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.delay-button:is(.good, .medium, .bad, .failed):hover:not(:disabled) {
+  background: color-mix(in srgb, currentcolor 18%, transparent);
+  border-color: color-mix(in srgb, currentcolor 32%, transparent);
+}
+
+.delay-button:is(.good, .medium, .bad, .failed):active:not(:disabled) {
+  background: color-mix(in srgb, currentcolor 24%, transparent);
+  border-color: color-mix(in srgb, currentcolor 48%, transparent);
 }
 
 .delay-button .delay-spinner {

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -7,7 +8,6 @@ import {
   type CSSProperties,
 } from "react";
 
-import { urlTestDelayTone } from "../api/format";
 import { useStream } from "../api/stream";
 import { useApi } from "../app/context";
 import { showError } from "../app/errorStore";
@@ -45,6 +45,16 @@ import {
   computeGroupLayoutFit,
   type LayoutFit,
 } from "./groupLayout";
+import {
+  buildGroupsSnapshot,
+  createPendingUrlTest,
+  itemDelayDisplay,
+  pruneFailedTags,
+  reconcilePendingUrlTests,
+  settlePendingUrlTestRpc,
+  type GroupsSnapshot,
+  type PendingUrlTest,
+} from "./groupUrlTest";
 
 function prunePendingMap<T>(
   prev: Readonly<Record<string, T>>,
@@ -77,6 +87,18 @@ function clearPendingEntry<T>(
   return updated;
 }
 
+function setsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  if (left.size !== right.size) {
+    return false;
+  }
+  for (const value of left) {
+    if (!right.has(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function GroupsView() {
   const api = useApi();
   const { t } = useI18n();
@@ -85,14 +107,23 @@ export function GroupsView() {
   const [itemColumns, setItemColumns] = useState<GroupColumns>(loadGroupItemColumns);
   const [search, setSearch] = useState("");
   const [testingTags, setTestingTags] = useState<ReadonlySet<string>>(() => new Set());
+  const [failedTags, setFailedTags] = useState<ReadonlySet<string>>(() => new Set());
   const [pendingSelection, setPendingSelection] = useState<Readonly<Record<string, string>>>({});
   const layoutRef = useRef<HTMLDivElement>(null);
   const [layoutFit, setLayoutFit] = useState<LayoutFit | null>(null);
+
+  const pendingTestsRef = useRef<Map<string, PendingUrlTest>>(new Map());
+  const testTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const nextRunIdRef = useRef(0);
+  const prevSnapshotRef = useRef<GroupsSnapshot | null>(null);
+  const lastProcessedGroupsRef = useRef<Group[] | null>(null);
+  const mountedRef = useRef(true);
 
   const groupItems = groups.data.groups;
   const groupItemsRef = useLatestRef(groupItems);
   const groupCount = groupItems.length;
   const hasGroups = groupCount > 0;
+  const urlTestDisabled = groups.phase !== "active";
   const maxSteadyGroupColumns = Math.min(groupColumns, groupCount);
 
   const query = search.trim().toLowerCase();
@@ -107,6 +138,49 @@ export function GroupsView() {
   const hasVisibleGroups = visibleCount > 0;
   const hasExpandedGroups = visibleGroups.some((group) => group.items.length > 0 && group.isExpand);
 
+  const syncTestingTags = useCallback(() => {
+    const next = new Set(pendingTestsRef.current.keys());
+    setTestingTags((prev) => (setsEqual(prev, next) ? prev : next));
+  }, []);
+
+  const clearTestTimer = useCallback((tag: string) => {
+    const timer = testTimersRef.current.get(tag);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      testTimersRef.current.delete(tag);
+    }
+  }, []);
+
+  const clearAllPendingTests = useCallback(() => {
+    for (const timer of testTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    testTimersRef.current.clear();
+    if (pendingTestsRef.current.size > 0) {
+      pendingTestsRef.current = new Map();
+      setTestingTags((prev) => (prev.size === 0 ? prev : new Set()));
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const timers = testTimersRef.current;
+    return () => {
+      mountedRef.current = false;
+      for (const timer of timers.values()) {
+        clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    clearAllPendingTests();
+    setFailedTags((prev) => (prev.size === 0 ? prev : new Set()));
+    prevSnapshotRef.current = null;
+    lastProcessedGroupsRef.current = null;
+  }, [api, clearAllPendingTests]);
+
   useEffect(
     () =>
       watchStoredValues(() => {
@@ -120,6 +194,57 @@ export function GroupsView() {
     const byTag = new Map(groupItems.map((group) => [group.tag, group]));
     setPendingSelection((prev) => prunePendingMap(prev, byTag, (group) => group.selected));
   }, [groupItems]);
+
+  useEffect(() => {
+    if (groups.phase !== "active") {
+      clearAllPendingTests();
+      prevSnapshotRef.current = null;
+      lastProcessedGroupsRef.current = null;
+      return;
+    }
+    if (!groups.data.loaded || lastProcessedGroupsRef.current === groupItems) {
+      return;
+    }
+    lastProcessedGroupsRef.current = groupItems;
+
+    const nextSnapshot = buildGroupsSnapshot(groupItems);
+    const prevSnapshot = prevSnapshotRef.current;
+    prevSnapshotRef.current = nextSnapshot;
+
+    const { nextPending, completed, confirmedFailed } = reconcilePendingUrlTests(
+      pendingTestsRef.current,
+      prevSnapshot,
+      nextSnapshot,
+    );
+    for (const completedTag of completed) {
+      clearTestTimer(completedTag);
+    }
+    pendingTestsRef.current = nextPending;
+    syncTestingTags();
+
+    setFailedTags((prev) => {
+      const pruned = pruneFailedTags(prev, nextSnapshot);
+      if (confirmedFailed.length === 0) {
+        return pruned;
+      }
+      const next = new Set(pruned);
+      let added = false;
+      for (const failedTag of confirmedFailed) {
+        if (!next.has(failedTag)) {
+          next.add(failedTag);
+          added = true;
+        }
+      }
+      return added ? next : pruned;
+    });
+  }, [
+    groups.phase,
+    groups.data.loaded,
+    groupItems,
+    clearAllPendingTests,
+    clearTestTimer,
+    syncTestingTags,
+  ]);
 
   useLayoutEffect(() => {
     if (maxSteadyGroupColumns === 0) {
@@ -209,27 +334,88 @@ export function GroupsView() {
   };
 
   const runURLTest = (tag: string) => {
-    setTestingTags((prev) => {
-      if (prev.has(tag)) {
+    if (groups.phase !== "active" || pendingTestsRef.current.has(tag)) {
+      return;
+    }
+    const snapshot = buildGroupsSnapshot(groupItemsRef.current);
+    const runId = ++nextRunIdRef.current;
+    const entry = createPendingUrlTest(tag, snapshot, runId);
+
+    setFailedTags((prev) => {
+      if (prev.size === 0) {
         return prev;
       }
+      let changed = false;
       const next = new Set(prev);
-      next.add(tag);
-      return next;
-    });
-    api
-      .urlTest(tag)
-      .catch(showError)
-      .finally(() => {
-        setTestingTags((prev) => {
-          if (!prev.has(tag)) {
-            return prev;
+      if (next.delete(tag)) {
+        changed = true;
+      }
+      if (entry.isGroup) {
+        for (const watchedTag of entry.watchedTags) {
+          if (next.delete(watchedTag)) {
+            changed = true;
           }
-          const next = new Set(prev);
-          next.delete(tag);
-          return next;
-        });
-      });
+        }
+      }
+      return changed ? next : prev;
+    });
+
+    const nextPending = new Map(pendingTestsRef.current);
+    nextPending.set(tag, entry);
+    pendingTestsRef.current = nextPending;
+    syncTestingTags();
+
+    clearTestTimer(tag);
+    const timer = setTimeout(() => {
+      if (!mountedRef.current || pendingTestsRef.current.get(tag)?.runId !== runId) {
+        return;
+      }
+      testTimersRef.current.delete(tag);
+      const updated = new Map(pendingTestsRef.current);
+      updated.delete(tag);
+      pendingTestsRef.current = updated;
+      syncTestingTags();
+    }, entry.timeoutMs);
+    testTimersRef.current.set(tag, timer);
+
+    api.urlTest(tag).then(
+      () => {
+        if (!mountedRef.current || pendingTestsRef.current.get(tag)?.runId !== runId) {
+          return;
+        }
+        const {
+          nextPending: settledPending,
+          completed,
+          confirmedFailed,
+        } = settlePendingUrlTestRpc(pendingTestsRef.current, tag);
+        pendingTestsRef.current = settledPending;
+        if (completed) {
+          clearTestTimer(tag);
+          syncTestingTags();
+          if (confirmedFailed) {
+            setFailedTags((prev) => {
+              const next = new Set(prev);
+              next.add(tag);
+              const latestSnapshot = prevSnapshotRef.current;
+              const reconciled =
+                latestSnapshot !== null ? pruneFailedTags(next, latestSnapshot) : next;
+              return setsEqual(prev, reconciled) ? prev : reconciled;
+            });
+          }
+        }
+      },
+      (error: unknown) => {
+        if (!mountedRef.current || pendingTestsRef.current.get(tag)?.runId !== runId) {
+          return;
+        }
+        clearTestTimer(tag);
+        const updated = new Map(pendingTestsRef.current);
+        updated.delete(tag);
+        pendingTestsRef.current = updated;
+        syncTestingTags();
+        showError(error);
+      },
+    );
   };
 
   const selectItem = (group: Group, item: GroupItem) => {
@@ -344,9 +530,13 @@ export function GroupsView() {
                     key={group.tag}
                     group={group}
                     testing={testingTags.has(group.tag)}
+                    urlTestDisabled={urlTestDisabled}
+                    testingTags={testingTags}
+                    failedTags={failedTags}
                     selected={pendingSelection[group.tag] ?? group.selected}
                     onToggleExpand={() => toggleExpand(group)}
                     onRunURLTest={() => runURLTest(group.tag)}
+                    onRunItemURLTest={runURLTest}
                     onSelectItem={(item) => selectItem(group, item)}
                   />
                 ))}
@@ -362,9 +552,13 @@ export function GroupsView() {
 function GroupCard(props: {
   group: Group;
   testing: boolean;
+  urlTestDisabled: boolean;
+  testingTags: ReadonlySet<string>;
+  failedTags: ReadonlySet<string>;
   selected: string;
   onToggleExpand: () => void;
   onRunURLTest: () => void;
+  onRunItemURLTest: (tag: string) => void;
   onSelectItem: (item: GroupItem) => void;
 }) {
   const { t } = useI18n();
@@ -416,7 +610,7 @@ function GroupCard(props: {
           <button
             type="button"
             className={cx(styles.delayButton, props.testing ? styles.testing : styles.idle)}
-            disabled={props.testing}
+            disabled={props.testing || props.urlTestDisabled}
             aria-busy={props.testing || undefined}
             title={t("URL test")}
             aria-label={`${t("URL test")}: ${group.tag}`}
@@ -440,7 +634,11 @@ function GroupCard(props: {
                 item={item}
                 selectable={group.selectable}
                 selected={item.tag === props.selected}
+                testing={props.testingTags.has(item.tag)}
+                urlTestDisabled={props.urlTestDisabled}
+                failed={props.failedTags.has(item.tag)}
                 onSelect={() => props.onSelectItem(item)}
+                onRunURLTest={() => props.onRunItemURLTest(item.tag)}
               />
             ))}
           </div>
@@ -454,16 +652,38 @@ function GroupItemCard(props: {
   item: GroupItem;
   selectable: boolean;
   selected: boolean;
+  testing: boolean;
+  urlTestDisabled: boolean;
+  failed: boolean;
   onSelect: () => void;
+  onRunURLTest: () => void;
 }) {
-  const api = useApi();
   const { t } = useI18n();
   const item = props.item;
+  const delayInfo = itemDelayDisplay(item);
+  const showFailed = !props.testing && delayInfo === null && props.failed;
+  const testLabel = t("URL test");
+  const delayButtonTitle = showFailed ? `${t("Unavailable")} · ${testLabel}` : testLabel;
+  const delayButtonAriaLabel =
+    delayInfo !== null
+      ? `${testLabel}: ${item.tag} (${delayInfo.label})`
+      : showFailed
+        ? `${testLabel}: ${item.tag} (${t("Unavailable")})`
+        : `${testLabel}: ${item.tag}`;
+  const isDisabled = props.testing || props.urlTestDisabled;
   const menu = useContextMenu(
-    <MenuItem icon="speed" onSelect={() => api.urlTest(item.tag).catch(showError)}>
-      {t("URL test")}
+    <MenuItem icon="speed" disabled={isDisabled} onSelect={props.onRunURLTest}>
+      {testLabel}
     </MenuItem>,
   );
+
+  const delayToneClass = props.testing
+    ? styles.testing
+    : delayInfo !== null
+      ? styles[delayInfo.tone]
+      : showFailed
+        ? styles.failed
+        : styles.idle;
 
   return (
     <>
@@ -494,11 +714,29 @@ function GroupItemCard(props: {
             </span>
           )}
         </div>
-        {item.urlTestDelay > 0 && (
-          <span className={cx(styles.delayText, styles[urlTestDelayTone(item.urlTestDelay)])}>
-            {item.urlTestDelay}ms
-          </span>
-        )}
+        <button
+          type="button"
+          className={cx(styles.delayButton, delayToneClass)}
+          disabled={isDisabled}
+          aria-busy={props.testing || undefined}
+          title={delayButtonTitle}
+          aria-label={delayButtonAriaLabel}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onRunURLTest();
+          }}
+        >
+          {props.testing ? (
+            <Spinner className={styles.delaySpinner} />
+          ) : delayInfo !== null ? (
+            delayInfo.label
+          ) : showFailed ? (
+            <Icon name="warning_amber" size={13} />
+          ) : (
+            <Icon name="speed" size={13} />
+          )}
+        </button>
       </div>
       {menu.element}
     </>

@@ -170,7 +170,11 @@ export function useContextMenu(menu: ReactNode) {
   const menuRef = useRef<HTMLDivElement>(null);
   const pressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
   const openedByPressRef = useRef(false);
-  useDismiss(menuRef, point !== null, () => setPoint(null));
+  const closeMenu = () => {
+    openedByPressRef.current = false;
+    setPoint(null);
+  };
+  useDismiss(menuRef, point !== null, closeMenu);
   useLayoutEffect(() => {
     if (point === null || !menuRef.current) {
       return;
@@ -252,10 +256,10 @@ export function useContextMenu(menu: ReactNode) {
             className="menu context-menu"
             role="menu"
             style={{ left: point.x, top: point.y }}
-            onClick={() => setPoint(null)}
+            onClick={closeMenu}
             onKeyUp={(event) => {
               if (event.key === "Enter" || event.key === " ") {
-                setPoint(null);
+                closeMenu();
               }
             }}
           >
@@ -843,6 +847,7 @@ export function MenuItem(props: {
   checked?: boolean;
   icon?: IconName;
   danger?: boolean;
+  disabled?: boolean;
   keepOpen?: boolean;
   title?: string;
   onSelect: () => void;
@@ -854,6 +859,7 @@ export function MenuItem(props: {
       role={props.keepOpen ? "menuitemcheckbox" : undefined}
       aria-checked={props.keepOpen ? Boolean(props.checked) : undefined}
       className={props.danger ? "menu-item danger" : "menu-item"}
+      disabled={props.disabled}
       title={props.title}
       onClick={(event) => {
         if (props.keepOpen) {
