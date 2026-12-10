@@ -5,11 +5,11 @@ export default defineConfig({
     ...minimal2023Preset,
     maskable: {
       ...minimal2023Preset.maskable,
-      resizeOptions: { fit: "contain", background: "#eceff1" },
+      resizeOptions: { fit: "contain", background: "#ffffff" },
     },
     apple: {
       ...minimal2023Preset.apple,
-      resizeOptions: { fit: "contain", background: "#eceff1" },
+      resizeOptions: { fit: "contain", background: "#ffffff" },
     },
   },
   images: ["public/favicon.svg"],
