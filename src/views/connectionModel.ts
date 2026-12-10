@@ -1,23 +1,23 @@
 import type { ConnectionRow } from "../api/daemon";
-import type { ConnectionStateFilter } from "../app/connectionPreferences";
+import {
+  TABLE_SORT_KEYS,
+  type ConnectionSort,
+  type ConnectionSortKey,
+  type ConnectionStateFilter,
+  type SortDirection,
+} from "../app/connectionPreferences";
 import type { Connection, ProcessInfo } from "../gen/daemon/started_service_pb";
 
-export type { ConnectionStateFilter };
+export {
+  TABLE_SORT_KEYS,
+  type ConnectionSort,
+  type ConnectionSortKey,
+  type ConnectionStateFilter,
+  type SortDirection,
+};
 
 export type ConnectionViewMode = "card" | "table";
-export type ConnectionTableColumnKey =
-  | "process"
-  | "destination"
-  | "network"
-  | "inbound"
-  | "rule"
-  | "outbound"
-  | "downlinkRate"
-  | "uplinkRate"
-  | "downlinkTotal"
-  | "uplinkTotal"
-  | "duration";
-export type ConnectionTableColumnId = "status" | ConnectionTableColumnKey;
+export type ConnectionTableColumnId = "status" | ConnectionSortKey;
 export type TableFixedColumnId =
   | "status"
   | "network"
@@ -69,20 +69,7 @@ export const TABLE_MIN_TOTAL_WIDTH =
   Object.values(TABLE_FIXED_COLUMN_WIDTHS).reduce((sum, width) => sum + width, 0) +
   TABLE_EXPANDABLE_COLUMNS.reduce((sum, column) => sum + column.minWidth, 0);
 
-const TABLE_ORDERED_COLUMNS: readonly ConnectionTableColumnId[] = [
-  "status",
-  "process",
-  "destination",
-  "network",
-  "inbound",
-  "rule",
-  "outbound",
-  "downlinkRate",
-  "uplinkRate",
-  "downlinkTotal",
-  "uplinkTotal",
-  "duration",
-];
+const TABLE_ORDERED_COLUMNS: readonly ConnectionTableColumnId[] = ["status", ...TABLE_SORT_KEYS];
 const OUTBOUND_COLUMN_INDEX = TABLE_ORDERED_COLUMNS.indexOf("outbound");
 
 const TABLE_EXPANDABLE_MIN_WIDTHS: Readonly<Record<TableExpandableColumnId, number>> =
@@ -111,6 +98,33 @@ export const TABLE_MIN_CONTAINER_WIDTH =
 export const TABLE_FALLBACK_VIEWPORT_WIDTH =
   TABLE_MIN_CONTAINER_WIDTH + DESKTOP_LAYOUT_HORIZONTAL_CHROME;
 
+const CARD_ACTIVE_SORT_KEYS: readonly ConnectionSortKey[] = [
+  "destination",
+  "network",
+  "outbound",
+  "downlinkRate",
+  "uplinkRate",
+];
+
+const CARD_CLOSED_SORT_KEYS: readonly ConnectionSortKey[] = [
+  "destination",
+  "network",
+  "outbound",
+  "downlinkTotal",
+  "uplinkTotal",
+];
+
+const CARD_ALL_SORT_KEYS: readonly ConnectionSortKey[] = [
+  "destination",
+  "network",
+  "outbound",
+  "downlinkRate",
+  "uplinkRate",
+  "downlinkTotal",
+  "uplinkTotal",
+];
+
+const TEXT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const CONNECTION_FIELDS_CACHE = new WeakMap<Connection, ConnectionFields>();
 
 export interface ConnectionFields {
@@ -222,6 +236,55 @@ export function extractConnectionFields(connection: Connection): ConnectionField
   return fields;
 }
 
+/**
+ * Return the sort keys available for the active view mode and state filter.
+ */
+export function getAvailableSortKeys(
+  viewMode: ConnectionViewMode,
+  stateFilter: ConnectionStateFilter,
+): readonly ConnectionSortKey[] {
+  if (viewMode === "table") {
+    return TABLE_SORT_KEYS;
+  }
+  switch (stateFilter) {
+    case "active":
+      return CARD_ACTIVE_SORT_KEYS;
+    case "closed":
+      return CARD_CLOSED_SORT_KEYS;
+    case "all":
+      return CARD_ALL_SORT_KEYS;
+  }
+}
+
+/**
+ * Clamp a saved sort preference to the sort keys currently available in the active view.
+ */
+export function resolveEffectiveSort(
+  sort: ConnectionSort | null,
+  availableKeys: readonly ConnectionSortKey[],
+): ConnectionSort | null {
+  if (sort === null) {
+    return null;
+  }
+  return availableKeys.includes(sort.key) ? sort : null;
+}
+
+/**
+ * Cycle a column/field sort through ascending -> descending -> default (null).
+ */
+export function cycleConnectionSort(
+  current: ConnectionSort | null,
+  key: ConnectionSortKey,
+): ConnectionSort | null {
+  if (current === null || current.key !== key) {
+    return { key, direction: "asc" };
+  }
+  if (current.direction === "asc") {
+    return { key, direction: "desc" };
+  }
+  return null;
+}
+
 function plainMatch(row: ConnectionRow, query: string): boolean {
   const connection = row.connection;
   return (
@@ -277,6 +340,127 @@ function matchesSearch(row: ConnectionRow, search: string): boolean {
   return true;
 }
 
+function compareAscii(left: string, right: string): number {
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? -1 : 1;
+}
+
+function compareDefaultOrder(left: ConnectionRow, right: ConnectionRow): number {
+  const leftCreated = left.connection.createdAt;
+  const rightCreated = right.connection.createdAt;
+  if (leftCreated !== rightCreated) {
+    return rightCreated > leftCreated ? 1 : -1;
+  }
+  return compareAscii(left.connection.id, right.connection.id);
+}
+
+function compareOptionalText(left: string, right: string, direction: SortDirection): number {
+  const leftEmpty = left === "";
+  const rightEmpty = right === "";
+  if (leftEmpty && rightEmpty) {
+    return 0;
+  }
+  if (leftEmpty) {
+    return 1;
+  }
+  if (rightEmpty) {
+    return -1;
+  }
+  const cmp = TEXT_COLLATOR.compare(left, right);
+  return direction === "asc" ? cmp : -cmp;
+}
+
+function compareSpeed(
+  left: ConnectionRow,
+  right: ConnectionRow,
+  key: "downlinkRate" | "uplinkRate",
+  direction: SortDirection,
+): number {
+  const leftClosed = left.closedAt !== null;
+  const rightClosed = right.closedAt !== null;
+  if (leftClosed && rightClosed) {
+    return 0;
+  }
+  if (leftClosed) {
+    return 1;
+  }
+  if (rightClosed) {
+    return -1;
+  }
+  const diff = left[key] - right[key];
+  if (diff === 0) {
+    return 0;
+  }
+  return direction === "asc" ? diff : -diff;
+}
+
+function compareBigInt(left: bigint, right: bigint, direction: SortDirection): number {
+  if (left === right) {
+    return 0;
+  }
+  const cmp = left < right ? -1 : 1;
+  return direction === "asc" ? cmp : -cmp;
+}
+
+function comparePreparedEntries(
+  left: PreparedConnectionEntry,
+  right: PreparedConnectionEntry,
+  sort: ConnectionSort | null,
+  nowMs: number,
+): number {
+  if (sort !== null) {
+    let primary = 0;
+    switch (sort.key) {
+      case "process":
+        primary = compareOptionalText(left.fields.process, right.fields.process, sort.direction);
+        break;
+      case "destination":
+        primary = compareOptionalText(
+          left.fields.destination,
+          right.fields.destination,
+          sort.direction,
+        );
+        break;
+      case "network":
+        primary = compareOptionalText(left.fields.network, right.fields.network, sort.direction);
+        break;
+      case "inbound":
+        primary = compareOptionalText(left.fields.inbound, right.fields.inbound, sort.direction);
+        break;
+      case "rule":
+        primary = compareOptionalText(left.fields.rule, right.fields.rule, sort.direction);
+        break;
+      case "outbound":
+        primary = compareOptionalText(left.fields.outbound, right.fields.outbound, sort.direction);
+        break;
+      case "downlinkRate":
+        primary = compareSpeed(left.row, right.row, "downlinkRate", sort.direction);
+        break;
+      case "uplinkRate":
+        primary = compareSpeed(left.row, right.row, "uplinkRate", sort.direction);
+        break;
+      case "downlinkTotal":
+        primary = compareBigInt(left.row.downlinkTotal, right.row.downlinkTotal, sort.direction);
+        break;
+      case "uplinkTotal":
+        primary = compareBigInt(left.row.uplinkTotal, right.row.uplinkTotal, sort.direction);
+        break;
+      case "duration": {
+        const diff =
+          connectionDurationMs(left.row, nowMs) - connectionDurationMs(right.row, nowMs);
+        primary = diff === 0 ? 0 : sort.direction === "asc" ? diff : -diff;
+        break;
+      }
+    }
+    if (primary !== 0) {
+      return primary;
+    }
+  }
+  return compareDefaultOrder(left.row, right.row);
+}
+
 /**
  * Filter connection rows by state and search query and precompute display fields once per row.
  */
@@ -300,6 +484,32 @@ export function filterConnectionEntries(
     result.push({ row, fields: extractConnectionFields(row.connection) });
   }
   return result;
+}
+
+/**
+ * Sort pre-filtered connection entries according to the active sort or default createdAt desc order.
+ */
+export function sortConnectionEntries(
+  entries: readonly PreparedConnectionEntry[],
+  sort: ConnectionSort | null,
+  nowMs: number,
+): PreparedConnectionEntry[] {
+  const result = [...entries];
+  result.sort((left, right) => comparePreparedEntries(left, right, sort, nowMs));
+  return result;
+}
+
+/**
+ * Filter, extract display attributes, and sort connections in one call.
+ */
+export function prepareConnectionEntries(
+  rows: Iterable<ConnectionRow>,
+  stateFilter: ConnectionStateFilter,
+  search: string,
+  sort: ConnectionSort | null,
+  nowMs: number,
+): PreparedConnectionEntry[] {
+  return sortConnectionEntries(filterConnectionEntries(rows, stateFilter, search), sort, nowMs);
 }
 
 /**

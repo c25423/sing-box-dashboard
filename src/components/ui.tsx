@@ -862,14 +862,17 @@ export function MenuItem(props: {
   disabled?: boolean;
   keepOpen?: boolean;
   title?: string;
+  "aria-label"?: string;
   onSelect: () => void;
   children: ReactNode;
 }) {
+  const isCheckbox = Boolean(props.keepOpen) && props.checked !== undefined;
   return (
     <button
       type="button"
-      role={props.keepOpen ? "menuitemcheckbox" : undefined}
-      aria-checked={props.keepOpen ? Boolean(props.checked) : undefined}
+      role={isCheckbox ? "menuitemcheckbox" : "menuitem"}
+      aria-checked={isCheckbox ? props.checked : undefined}
+      aria-label={props["aria-label"]}
       className={props.danger ? "menu-item danger" : "menu-item"}
       disabled={props.disabled}
       title={props.title}

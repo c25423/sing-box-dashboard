@@ -1,8 +1,14 @@
 import { create } from "@bufbuild/protobuf";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectionRow } from "../api/daemon";
 import { formatDurationMs } from "../api/format";
+import {
+  loadConnectionSort,
+  loadConnectionStateFilter,
+  saveConnectionSort,
+  saveConnectionStateFilter,
+} from "../app/connectionPreferences";
 import {
   ConnectionSchema,
   ProcessInfoSchema,
@@ -10,17 +16,38 @@ import {
 } from "../gen/daemon/started_service_pb";
 import {
   computeTableColumnWidths,
+  cycleConnectionSort,
   extractConnectionFields,
+  getAvailableSortKeys,
   parseProcessName,
+  prepareConnectionEntries,
   resolveConnectionViewMode,
+  resolveEffectiveSort,
   resolveMeasuredContainerWidth,
   TABLE_EXPANDABLE_COLUMNS,
   TABLE_FALLBACK_VIEWPORT_WIDTH,
   TABLE_FIXED_COLUMN_WIDTHS,
   TABLE_MIN_CONTAINER_WIDTH,
   TABLE_MIN_TOTAL_WIDTH,
+  TABLE_SORT_KEYS,
   TABLE_WIDTH_THROUGH_OUTBOUND,
 } from "./connectionModel";
+
+class MemoryStorage {
+  private map = new Map<string, string>();
+
+  getItem(key: string): string | null {
+    return this.map.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    this.map.set(key, String(value));
+  }
+
+  removeItem(key: string): void {
+    this.map.delete(key);
+  }
+}
 
 function makeProcessInfo(overrides: Partial<ProcessInfo> = {}): ProcessInfo {
   return create(ProcessInfoSchema, {
@@ -231,6 +258,264 @@ describe("extractConnectionFields", () => {
   });
 });
 
+describe("dynamic sort keys and cycling", () => {
+  it("returns all 11 non-status columns in exact column order for table view", () => {
+    const expected = [
+      "process",
+      "destination",
+      "network",
+      "inbound",
+      "rule",
+      "outbound",
+      "downlinkRate",
+      "uplinkRate",
+      "downlinkTotal",
+      "uplinkTotal",
+      "duration",
+    ];
+    expect(TABLE_SORT_KEYS).toEqual(expected);
+    expect(getAvailableSortKeys("table", "active")).toEqual(expected);
+    expect(getAvailableSortKeys("table", "closed")).toEqual(expected);
+    expect(getAvailableSortKeys("table", "all")).toEqual(expected);
+  });
+
+  it("adjusts card view sort keys dynamically by state filter", () => {
+    expect(getAvailableSortKeys("card", "active")).toEqual([
+      "destination",
+      "network",
+      "outbound",
+      "downlinkRate",
+      "uplinkRate",
+    ]);
+    expect(getAvailableSortKeys("card", "closed")).toEqual([
+      "destination",
+      "network",
+      "outbound",
+      "downlinkTotal",
+      "uplinkTotal",
+    ]);
+    expect(getAvailableSortKeys("card", "all")).toEqual([
+      "destination",
+      "network",
+      "outbound",
+      "downlinkRate",
+      "uplinkRate",
+      "downlinkTotal",
+      "uplinkTotal",
+    ]);
+  });
+
+  it("resolves effective sort only when key is visible in the current view", () => {
+    const activeCardKeys = getAvailableSortKeys("card", "active");
+    expect(resolveEffectiveSort({ key: "process", direction: "asc" }, activeCardKeys)).toBeNull();
+    expect(
+      resolveEffectiveSort({ key: "downlinkTotal", direction: "desc" }, activeCardKeys),
+    ).toBeNull();
+    expect(resolveEffectiveSort({ key: "downlinkRate", direction: "desc" }, activeCardKeys)).toEqual(
+      { key: "downlinkRate", direction: "desc" },
+    );
+  });
+
+  it("cycles sort state through asc -> desc -> null and resets on column change", () => {
+    const first = cycleConnectionSort(null, "destination");
+    expect(first).toEqual({ key: "destination", direction: "asc" });
+
+    const second = cycleConnectionSort(first, "destination");
+    expect(second).toEqual({ key: "destination", direction: "desc" });
+
+    const third = cycleConnectionSort(second, "destination");
+    expect(third).toBeNull();
+
+    expect(cycleConnectionSort(second, "outbound")).toEqual({
+      key: "outbound",
+      direction: "asc",
+    });
+  });
+});
+
+describe("prepareConnectionEntries sorting and filtering", () => {
+  const rows = [
+    makeRow({
+      id: "b",
+      createdAt: 1000n,
+      closedAt: null,
+      processInfo: makeProcessInfo({ processPath: "/usr/bin/curl" }),
+      domain: "b.example.com",
+      network: "tcp",
+      inbound: "tun-in",
+      rule: "rule-2",
+      outbound: "proxy-b",
+      downlinkRate: 200,
+      uplinkRate: 50,
+      downlinkTotal: 2000n,
+      uplinkTotal: 500n,
+    }),
+    makeRow({
+      id: "a",
+      createdAt: 3000n,
+      closedAt: null,
+      processInfo: makeProcessInfo({ processPath: "" }),
+      domain: "a.example.com",
+      network: "udp",
+      inbound: "mixed-in",
+      rule: "",
+      outbound: "proxy-a",
+      downlinkRate: 500,
+      uplinkRate: 100,
+      downlinkTotal: 1000n,
+      uplinkTotal: 9007199254740993n,
+    }),
+    makeRow({
+      id: "c",
+      createdAt: 2000n,
+      closedAt: 4500,
+      processInfo: makeProcessInfo({ packageNames: ["com.zeta.app"] }),
+      domain: "c.example.com",
+      network: "tcp",
+      inbound: "socks-in",
+      rule: "rule-1",
+      outbound: "direct",
+      downlinkRate: 0,
+      uplinkRate: 0,
+      downlinkTotal: 9007199254740994n,
+      uplinkTotal: 9007199254740992n,
+    }),
+    makeRow({
+      id: "d",
+      createdAt: 2000n,
+      closedAt: 3000,
+      processInfo: makeProcessInfo({ processPath: "/usr/bin/alpha" }),
+      domain: "d.example.com",
+      network: "udp",
+      inbound: "http-in",
+      rule: "rule-3",
+      outbound: "proxy-c",
+      downlinkRate: 0,
+      uplinkRate: 0,
+      downlinkTotal: 500n,
+      uplinkTotal: 100n,
+    }),
+  ];
+
+  it("sorts by createdAt latest to oldest by default with deterministic id tie-breaking", () => {
+    const result = prepareConnectionEntries(rows, "all", "", null, 5000);
+    expect(result.map((entry) => entry.row.connection.id)).toEqual(["a", "c", "d", "b"]);
+  });
+
+  it("places empty text values at the bottom in both asc and desc order", () => {
+    const processAsc = prepareConnectionEntries(rows, "all", "", { key: "process", direction: "asc" }, 5000);
+    expect(processAsc.map((entry) => entry.row.connection.id)).toEqual(["d", "c", "b", "a"]);
+
+    const processDesc = prepareConnectionEntries(
+      rows,
+      "all",
+      "",
+      { key: "process", direction: "desc" },
+      5000,
+    );
+    expect(processDesc.map((entry) => entry.row.connection.id)).toEqual(["b", "c", "d", "a"]);
+
+    const ruleAsc = prepareConnectionEntries(rows, "all", "", { key: "rule", direction: "asc" }, 5000);
+    expect(ruleAsc.map((entry) => entry.row.connection.id)).toEqual(["c", "b", "d", "a"]);
+  });
+
+  it("places closed connections at the bottom when sorting by live speed in both asc and desc", () => {
+    const dlAsc = prepareConnectionEntries(
+      rows,
+      "all",
+      "",
+      { key: "downlinkRate", direction: "asc" },
+      5000,
+    );
+    expect(dlAsc.map((entry) => entry.row.connection.id)).toEqual(["b", "a", "c", "d"]);
+
+    const dlDesc = prepareConnectionEntries(
+      rows,
+      "all",
+      "",
+      { key: "downlinkRate", direction: "desc" },
+      5000,
+    );
+    expect(dlDesc.map((entry) => entry.row.connection.id)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("sorts remaining columns accurately including bigint totals and duration", () => {
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "destination", direction: "asc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["a", "b", "c", "d"]);
+
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "network", direction: "desc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["a", "d", "c", "b"]);
+
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "inbound", direction: "asc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["d", "a", "c", "b"]);
+
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "outbound", direction: "asc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["c", "a", "b", "d"]);
+
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "uplinkRate", direction: "asc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["b", "a", "c", "d"]);
+
+    expect(
+      prepareConnectionEntries(
+        rows,
+        "all",
+        "",
+        { key: "downlinkTotal", direction: "desc" },
+        5000,
+      ).map((e) => e.row.connection.id),
+    ).toEqual(["c", "b", "a", "d"]);
+
+    // Verifies exact bigint precision above Number.MAX_SAFE_INTEGER
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "uplinkTotal", direction: "desc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["a", "c", "b", "d"]);
+
+    // Durations at nowMs=5000: d=1000ms, a=2000ms, c=2500ms, b=4000ms
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "duration", direction: "asc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["d", "a", "c", "b"]);
+    expect(
+      prepareConnectionEntries(rows, "all", "", { key: "duration", direction: "desc" }, 5000).map(
+        (e) => e.row.connection.id,
+      ),
+    ).toEqual(["b", "c", "a", "d"]);
+  });
+
+  it("clamps negative clock skew durations to zero", () => {
+    const skewed = [
+      makeRow({ id: "skew", createdAt: 10_000n, closedAt: null }),
+      makeRow({ id: "normal", createdAt: 4_000n, closedAt: null }),
+    ];
+    const sorted = prepareConnectionEntries(
+      skewed,
+      "active",
+      "",
+      { key: "duration", direction: "asc" },
+      5_000,
+    );
+    expect(sorted.map((entry) => entry.row.connection.id)).toEqual(["skew", "normal"]);
+  });
+});
+
 describe("formatDurationMs", () => {
   it("clamps negative/invalid values and handles rounding boundaries monotonically", () => {
     expect(formatDurationMs(-50)).toBe("0ms");
@@ -247,6 +532,49 @@ describe("formatDurationMs", () => {
     expect(formatDurationMs(3_599_499)).toBe("59m 59s");
     expect(formatDurationMs(3_599_500)).toBe("1h 0m");
     expect(formatDurationMs(3_660_000)).toBe("1h 1m");
+  });
+});
+
+describe("connectionPreferences", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", new MemoryStorage());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("round-trips state filter and sort preferences", () => {
+    expect(loadConnectionStateFilter()).toBe("active");
+    saveConnectionStateFilter("closed");
+    expect(loadConnectionStateFilter()).toBe("closed");
+
+    expect(loadConnectionSort()).toBeNull();
+    saveConnectionSort({ key: "destination", direction: "asc" });
+    expect(loadConnectionSort()).toEqual({ key: "destination", direction: "asc" });
+
+    saveConnectionSort(null);
+    expect(loadConnectionSort()).toBeNull();
+  });
+
+  it("migrates legacy string sort preferences and invalid objects back to default null", () => {
+    localStorage.setItem("sing-box-dashboard.connection-sort", JSON.stringify("date"));
+    expect(loadConnectionSort()).toBeNull();
+
+    localStorage.setItem("sing-box-dashboard.connection-sort", JSON.stringify("traffic"));
+    expect(loadConnectionSort()).toBeNull();
+
+    localStorage.setItem(
+      "sing-box-dashboard.connection-sort",
+      JSON.stringify({ key: "unknown", direction: "asc" }),
+    );
+    expect(loadConnectionSort()).toBeNull();
+
+    localStorage.setItem(
+      "sing-box-dashboard.connection-sort",
+      JSON.stringify({ key: "process", direction: "sideways" }),
+    );
+    expect(loadConnectionSort()).toBeNull();
   });
 });
 

@@ -5,11 +5,12 @@ import type { ConnectionRow } from "../api/daemon";
 import { formatBytes, formatDateTime, formatDurationMs } from "../api/format";
 import { useStream } from "../api/stream";
 import {
-  loadConnectionSortMode,
+  loadConnectionSort,
   loadConnectionStateFilter,
-  saveConnectionSortMode,
+  saveConnectionSort,
   saveConnectionStateFilter,
-  type ConnectionSortMode,
+  type ConnectionSort,
+  type ConnectionSortKey,
   type ConnectionStateFilter,
 } from "../app/connectionPreferences";
 import { useApi, useIsMobile } from "../app/context";
@@ -37,13 +38,16 @@ import { watchStoredValues } from "../lib/storage";
 import {
   computeTableColumnWidths,
   connectionDurationMs,
+  cycleConnectionSort,
   filterConnectionEntries,
+  getAvailableSortKeys,
   resolveConnectionViewMode,
+  resolveEffectiveSort,
   resolveMeasuredContainerWidth,
+  sortConnectionEntries,
   TABLE_FALLBACK_VIEWPORT_WIDTH,
   type ConnectionFields,
   type ConnectionTableColumnId,
-  type ConnectionTableColumnKey,
   type MeasuredContainerWidth,
   type PreparedConnectionEntry,
 } from "./connectionModel";
@@ -63,14 +67,22 @@ const EMPTY_MESSAGES: Record<ConnectionStateFilter, MessageKey> = {
   all: "No connections",
 };
 
-const SORT_OPTIONS: { value: ConnectionSortMode; label: MessageKey }[] = [
-  { value: "date", label: "By date" },
-  { value: "traffic", label: "By traffic" },
-  { value: "trafficTotal", label: "By traffic total" },
-];
+const SORT_LABELS: Record<ConnectionSortKey, MessageKey> = {
+  process: "Process",
+  destination: "Destination",
+  network: "Type",
+  inbound: "Inbound",
+  rule: "Matched rule",
+  outbound: "Outbound",
+  downlinkRate: "Download speed",
+  uplinkRate: "Upload speed",
+  downlinkTotal: "Download total",
+  uplinkTotal: "Upload total",
+  duration: "Duration",
+};
 
 interface TableColumn {
-  key: ConnectionTableColumnKey;
+  key: ConnectionSortKey;
   label: MessageKey;
   alignEnd?: boolean;
 }
@@ -124,7 +136,7 @@ export function ConnectionsView() {
   const isMobile = useIsMobile();
   const connections = useStream(api.connections);
   const [stateFilter, setStateFilter] = useState<ConnectionStateFilter>(loadConnectionStateFilter);
-  const [sortMode, setSortMode] = useState<ConnectionSortMode>(loadConnectionSortMode);
+  const [sort, setSort] = useState<ConnectionSort | null>(loadConnectionSort);
   const [search, setSearch] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
   const layoutRef = useRef<HTMLDivElement>(null);
@@ -160,7 +172,13 @@ export function ConnectionsView() {
     () =>
       watchStoredValues(() => {
         setStateFilter(loadConnectionStateFilter());
-        setSortMode(loadConnectionSortMode());
+        setSort((prev) => {
+          const next = loadConnectionSort();
+          if (prev?.key === next?.key && prev?.direction === next?.direction) {
+            return prev;
+          }
+          return next;
+        });
       }),
     [],
   );
@@ -169,6 +187,15 @@ export function ConnectionsView() {
     typeof window !== "undefined" ? window.innerWidth : TABLE_FALLBACK_VIEWPORT_WIDTH;
   const containerWidth = resolveMeasuredContainerWidth(measured, isMobile);
   const viewMode = resolveConnectionViewMode({ isMobile, containerWidth, viewportWidth });
+
+  const availableSortKeys = useMemo(
+    () => getAvailableSortKeys(viewMode, stateFilter),
+    [viewMode, stateFilter],
+  );
+  const effectiveSort = useMemo(
+    () => resolveEffectiveSort(sort, availableSortKeys),
+    [sort, availableSortKeys],
+  );
 
   const hasAnyActive = useMemo(() => {
     for (const row of connections.data.rows.values()) {
@@ -190,41 +217,23 @@ export function ConnectionsView() {
   );
 
   const now = useTick(viewMode === "table" && hasVisibleActive);
+  const sortNow = effectiveSort?.key === "duration" ? now : 0;
 
-  const entries = useMemo(() => {
-    const result = [...filteredEntries];
-    result.sort((left, right) => {
-      switch (sortMode) {
-        case "traffic": {
-          const leftRate = left.row.uplinkRate + left.row.downlinkRate;
-          const rightRate = right.row.uplinkRate + right.row.downlinkRate;
-          if (rightRate !== leftRate) {
-            return rightRate - leftRate;
-          }
-          break;
-        }
-        case "trafficTotal": {
-          const leftTotal = left.row.uplinkTotal + left.row.downlinkTotal;
-          const rightTotal = right.row.uplinkTotal + right.row.downlinkTotal;
-          if (rightTotal !== leftTotal) {
-            return rightTotal > leftTotal ? 1 : -1;
-          }
-          break;
-        }
-        default:
-          break;
-      }
-      const leftCreated = Number(left.row.connection.createdAt);
-      const rightCreated = Number(right.row.connection.createdAt);
-      return rightCreated - leftCreated;
-    });
-    return result;
-  }, [filteredEntries, sortMode]);
+  const entries = useMemo(
+    () => sortConnectionEntries(filteredEntries, effectiveSort, sortNow),
+    [filteredEntries, effectiveSort, sortNow],
+  );
 
   const visibleEntries = useMemo(
     () => (entries.length > MAX_VISIBLE_CONNECTIONS ? entries.slice(0, MAX_VISIBLE_CONNECTIONS) : entries),
     [entries],
   );
+
+  const handleToggleSort = (key: ConnectionSortKey) => {
+    const nextSort = cycleConnectionSort(effectiveSort, key);
+    setSort(nextSort);
+    saveConnectionSort(nextSort);
+  };
 
   const detailRow = detailId !== null ? (connections.data.rows.get(detailId) ?? null) : null;
   const detailActive = detailRow?.closedAt === null;
@@ -261,19 +270,34 @@ export function ConnectionsView() {
                   </MenuItem>
                 ))}
               </SubMenu>
-              <SubMenu label={t("Sort By")} icon="swap_vert">
-                {SORT_OPTIONS.map((option) => (
-                  <MenuItem
-                    key={option.value}
-                    checked={sortMode === option.value}
-                    onSelect={() => {
-                      setSortMode(option.value);
-                      saveConnectionSortMode(option.value);
-                    }}
-                  >
-                    {t(option.label)}
-                  </MenuItem>
-                ))}
+              <SubMenu label={t("Sort By")} icon="sort">
+                {availableSortKeys.map((key) => {
+                  const direction = effectiveSort?.key === key ? effectiveSort.direction : null;
+                  const label = t(SORT_LABELS[key]);
+                  const ariaLabel =
+                    direction === "asc"
+                      ? `${label}, ${t("Ascending")}`
+                      : direction === "desc"
+                        ? `${label}, ${t("Descending")}`
+                        : undefined;
+                  return (
+                    <MenuItem
+                      key={key}
+                      keepOpen
+                      aria-label={ariaLabel}
+                      icon={
+                        direction === "asc"
+                          ? "arrow_upward"
+                          : direction === "desc"
+                            ? "arrow_downward"
+                            : undefined
+                      }
+                      onSelect={() => handleToggleSort(key)}
+                    >
+                      {label}
+                    </MenuItem>
+                  );
+                })}
               </SubMenu>
             </OthersMenu>
           </>
@@ -311,9 +335,11 @@ export function ConnectionsView() {
           ) : (
             <ConnectionsTable
               entries={visibleEntries}
+              sort={effectiveSort}
               selectedId={detailId}
               fallbackWidth={containerWidth !== null ? Math.max(0, containerWidth - 2) : null}
               now={now}
+              onToggleSort={handleToggleSort}
               onOpen={setDetailId}
             />
           ))}
@@ -412,9 +438,11 @@ const ConnectionCard = memo(function ConnectionCard(props: {
 
 function ConnectionsTable(props: {
   entries: readonly PreparedConnectionEntry[];
+  sort: ConnectionSort | null;
   selectedId: string | null;
   fallbackWidth: number | null;
   now: number;
+  onToggleSort: (key: ConnectionSortKey) => void;
   onOpen: (id: string) => void;
 }) {
   const { t } = useI18n();
@@ -464,15 +492,48 @@ function ConnectionsTable(props: {
               <span className={styles.srOnly}>{t("Status")}</span>
             </th>
             {TABLE_COLUMNS.map((column) => {
+              const direction = props.sort?.key === column.key ? props.sort.direction : null;
+              const sortIcon =
+                direction === "asc"
+                  ? "arrow_upward"
+                  : direction === "desc"
+                    ? "arrow_downward"
+                    : null;
               const label = t(column.label);
               return (
                 <th
                   key={column.key}
                   scope="col"
-                  className={cx(styles.headerCell, column.alignEnd && styles.headerCellEnd)}
-                  title={label}
+                  aria-sort={
+                    direction === "asc"
+                      ? "ascending"
+                      : direction === "desc"
+                        ? "descending"
+                        : "none"
+                  }
                 >
-                  <span className={styles.headerLabel}>{label}</span>
+                  <button
+                    type="button"
+                    className={cx(
+                      styles.sortButton,
+                      column.alignEnd && styles.sortButtonEnd,
+                      direction !== null && styles.sorted,
+                    )}
+                    title={label}
+                    onClick={() => props.onToggleSort(column.key)}
+                  >
+                    {column.alignEnd && (
+                      <span className={styles.sortIcon} aria-hidden="true">
+                        {sortIcon !== null && <Icon name={sortIcon} size={12} />}
+                      </span>
+                    )}
+                    <span className={styles.sortLabel}>{label}</span>
+                    {!column.alignEnd && (
+                      <span className={styles.sortIcon} aria-hidden="true">
+                        {sortIcon !== null && <Icon name={sortIcon} size={12} />}
+                      </span>
+                    )}
+                  </button>
                 </th>
               );
             })}

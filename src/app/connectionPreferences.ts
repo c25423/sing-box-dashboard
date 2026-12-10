@@ -1,13 +1,43 @@
-import { loadStoredJson, saveStoredJson } from "../lib/storage";
+import { loadStoredJson, removeStoredValue, saveStoredJson } from "../lib/storage";
 
 const STATE_FILTER_KEY = "connection-state-filter";
-const SORT_MODE_KEY = "connection-sort";
+const SORT_KEY = "connection-sort";
 
 export type ConnectionStateFilter = "all" | "active" | "closed";
-export type ConnectionSortMode = "date" | "traffic" | "trafficTotal";
+export type ConnectionSortKey =
+  | "process"
+  | "destination"
+  | "network"
+  | "inbound"
+  | "rule"
+  | "outbound"
+  | "downlinkRate"
+  | "uplinkRate"
+  | "downlinkTotal"
+  | "uplinkTotal"
+  | "duration";
+export type SortDirection = "asc" | "desc";
 
-const STATE_FILTERS: ConnectionStateFilter[] = ["all", "active", "closed"];
-const SORT_MODES: ConnectionSortMode[] = ["date", "traffic", "trafficTotal"];
+export interface ConnectionSort {
+  key: ConnectionSortKey;
+  direction: SortDirection;
+}
+
+const STATE_FILTERS: readonly ConnectionStateFilter[] = ["all", "active", "closed"];
+
+export const TABLE_SORT_KEYS: readonly ConnectionSortKey[] = [
+  "process",
+  "destination",
+  "network",
+  "inbound",
+  "rule",
+  "outbound",
+  "downlinkRate",
+  "uplinkRate",
+  "downlinkTotal",
+  "uplinkTotal",
+  "duration",
+];
 
 export function loadConnectionStateFilter(): ConnectionStateFilter {
   const value = loadStoredJson(STATE_FILTER_KEY);
@@ -18,11 +48,25 @@ export function saveConnectionStateFilter(value: ConnectionStateFilter): void {
   saveStoredJson(STATE_FILTER_KEY, value);
 }
 
-export function loadConnectionSortMode(): ConnectionSortMode {
-  const value = loadStoredJson(SORT_MODE_KEY);
-  return SORT_MODES.find((mode) => mode === value) ?? "date";
+export function loadConnectionSort(): ConnectionSort | null {
+  const value = loadStoredJson(SORT_KEY);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const key = TABLE_SORT_KEYS.find((candidate) => candidate === record.key);
+  const direction =
+    record.direction === "asc" || record.direction === "desc" ? record.direction : null;
+  if (key === undefined || direction === null) {
+    return null;
+  }
+  return { key, direction };
 }
 
-export function saveConnectionSortMode(value: ConnectionSortMode): void {
-  saveStoredJson(SORT_MODE_KEY, value);
+export function saveConnectionSort(value: ConnectionSort | null): void {
+  if (value === null) {
+    removeStoredValue(SORT_KEY);
+    return;
+  }
+  saveStoredJson(SORT_KEY, value);
 }
