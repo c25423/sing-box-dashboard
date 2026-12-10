@@ -66,19 +66,24 @@ export function formatBitrate(bps: number | bigint): string {
 }
 
 export function formatDurationMs(durationMs: number): string {
-  if (durationMs < 1000) {
-    return `${Math.round(durationMs)}ms`;
+  const clamped = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+  if (clamped < 999.5) {
+    return `${Math.round(clamped)}ms`;
   }
-  const seconds = durationMs / 1000;
-  if (seconds < 60) {
-    return `${seconds.toFixed(seconds < 10 ? 1 : 0)}s`;
+  const seconds = clamped / 1000;
+  if (seconds < 9.95) {
+    return `${seconds.toFixed(1)}s`;
   }
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) {
-    return `${minutes}m ${Math.round(seconds % 60)}s`;
+  const totalSeconds = Math.round(seconds);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
   }
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ${minutes % 60}m`;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  if (totalMinutes < 60) {
+    return `${totalMinutes}m ${totalSeconds % 60}s`;
+  }
+  const hours = Math.floor(totalMinutes / 60);
+  return `${hours}h ${totalMinutes % 60}m`;
 }
 
 export function formatUptime(startedAtMs: number, nowMs: number): string {

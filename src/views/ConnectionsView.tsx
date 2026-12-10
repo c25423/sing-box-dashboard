@@ -1,8 +1,8 @@
 import { Code } from "@connectrpc/connect";
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { ConnectionRow } from "../api/daemon";
-import { formatBytes, formatClockTime, formatDateTime, formatDurationMs } from "../api/format";
+import { formatBytes, formatDateTime, formatDurationMs } from "../api/format";
 import { useStream } from "../api/stream";
 import {
   loadConnectionSortMode,
@@ -12,15 +12,44 @@ import {
   type ConnectionSortMode,
   type ConnectionStateFilter,
 } from "../app/connectionPreferences";
-import { useApi } from "../app/context";
+import { useApi, useIsMobile } from "../app/context";
 import { showError } from "../app/errorStore";
 import { useI18n, type MessageKey } from "../app/i18n";
 import { Icon } from "../components/Icon";
 import { PageHeader } from "../components/PageHeader";
 import { StreamStates } from "../components/StreamBanner";
-import { Badge, Button, DataLine, DetailSection, DetailShell, MenuItem, MenuLabel, OthersMenu, SearchInput } from "../components/ui";
+import {
+  Badge,
+  Button,
+  DataLine,
+  DetailSection,
+  DetailShell,
+  IconButton,
+  MenuItem,
+  OthersMenu,
+  SearchInput,
+  StateDot,
+  SubMenu,
+} from "../components/ui";
+import type { ProcessInfo } from "../gen/daemon/started_service_pb";
 import { cx } from "../lib/cx";
+import { watchStoredValues } from "../lib/storage";
+import {
+  computeTableColumnWidths,
+  connectionDurationMs,
+  filterConnectionEntries,
+  resolveConnectionViewMode,
+  resolveMeasuredContainerWidth,
+  TABLE_FALLBACK_VIEWPORT_WIDTH,
+  type ConnectionFields,
+  type ConnectionTableColumnId,
+  type ConnectionTableColumnKey,
+  type MeasuredContainerWidth,
+  type PreparedConnectionEntry,
+} from "./connectionModel";
 import styles from "./ConnectionsView.module.css";
+
+const MAX_VISIBLE_CONNECTIONS = 500;
 
 const STATE_OPTIONS: { value: ConnectionStateFilter; label: MessageKey }[] = [
   { value: "active", label: "Active" },
@@ -40,42 +69,143 @@ const SORT_OPTIONS: { value: ConnectionSortMode; label: MessageKey }[] = [
   { value: "trafficTotal", label: "By traffic total" },
 ];
 
+interface TableColumn {
+  key: ConnectionTableColumnKey;
+  label: MessageKey;
+  alignEnd?: boolean;
+}
+
+const TABLE_COLUMNS: readonly TableColumn[] = [
+  { key: "process", label: "Process" },
+  { key: "destination", label: "Destination" },
+  { key: "network", label: "Type" },
+  { key: "inbound", label: "Inbound" },
+  { key: "rule", label: "Matched rule" },
+  { key: "outbound", label: "Outbound" },
+  { key: "downlinkRate", label: "Download speed", alignEnd: true },
+  { key: "uplinkRate", label: "Upload speed", alignEnd: true },
+  { key: "downlinkTotal", label: "Download total", alignEnd: true },
+  { key: "uplinkTotal", label: "Upload total", alignEnd: true },
+  { key: "duration", label: "Duration", alignEnd: true },
+];
+
+const TABLE_COLUMN_IDS: readonly ConnectionTableColumnId[] = [
+  "status",
+  ...TABLE_COLUMNS.map((column) => column.key),
+];
+
+function measureSubpixelInnerWidth(element: HTMLElement): number {
+  const computed = getComputedStyle(element);
+  const borderWidth =
+    (Number.parseFloat(computed.borderLeftWidth) || 0) +
+    (Number.parseFloat(computed.borderRightWidth) || 0);
+  const scrollbarWidth = Math.max(0, element.offsetWidth - borderWidth - element.clientWidth);
+  return Math.floor(
+    Math.max(0, element.getBoundingClientRect().width - borderWidth - scrollbarWidth),
+  );
+}
+
+function useTick(enabled: boolean, intervalMs = 1000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useLayoutEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [enabled, intervalMs]);
+  return now;
+}
+
 export function ConnectionsView() {
   const api = useApi();
   const { t } = useI18n();
+  const isMobile = useIsMobile();
   const connections = useStream(api.connections);
   const [stateFilter, setStateFilter] = useState<ConnectionStateFilter>(loadConnectionStateFilter);
   const [sortMode, setSortMode] = useState<ConnectionSortMode>(loadConnectionSortMode);
   const [search, setSearch] = useState("");
   const [detailId, setDetailId] = useState<string | null>(null);
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const [measured, setMeasured] = useState<MeasuredContainerWidth | null>(null);
 
-  const rows = useMemo(() => {
-    const result: ConnectionRow[] = [];
-    for (const row of connections.data.rows.values()) {
-      if (stateFilter === "active" && row.closedAt !== null) {
-        continue;
-      }
-      if (stateFilter === "closed" && row.closedAt === null) {
-        continue;
-      }
-      if (!matchesSearch(row, search)) {
-        continue;
-      }
-      result.push(row);
+  useLayoutEffect(() => {
+    const element = layoutRef.current;
+    if (!element) {
+      return;
     }
+    const updateWidth = (nextWidth: number) => {
+      setMeasured((prev) =>
+        prev !== null && prev.width === nextWidth && prev.isMobile === isMobile
+          ? prev
+          : { width: nextWidth, isMobile },
+      );
+    };
+    updateWidth(Math.floor(element.getBoundingClientRect().width));
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) {
+        return;
+      }
+      const inlineSize =
+        entry.contentBoxSize?.[0]?.inlineSize ?? element.getBoundingClientRect().width;
+      updateWidth(Math.floor(inlineSize));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [isMobile]);
+
+  useEffect(
+    () =>
+      watchStoredValues(() => {
+        setStateFilter(loadConnectionStateFilter());
+        setSortMode(loadConnectionSortMode());
+      }),
+    [],
+  );
+
+  const viewportWidth =
+    typeof window !== "undefined" ? window.innerWidth : TABLE_FALLBACK_VIEWPORT_WIDTH;
+  const containerWidth = resolveMeasuredContainerWidth(measured, isMobile);
+  const viewMode = resolveConnectionViewMode({ isMobile, containerWidth, viewportWidth });
+
+  const hasAnyActive = useMemo(() => {
+    for (const row of connections.data.rows.values()) {
+      if (row.closedAt === null) {
+        return true;
+      }
+    }
+    return false;
+  }, [connections.data.rows]);
+
+  const filteredEntries = useMemo(
+    () => filterConnectionEntries(connections.data.rows.values(), stateFilter, search),
+    [connections.data.rows, stateFilter, search],
+  );
+
+  const hasVisibleActive = useMemo(
+    () => filteredEntries.some((entry) => entry.row.closedAt === null),
+    [filteredEntries],
+  );
+
+  const now = useTick(viewMode === "table" && hasVisibleActive);
+
+  const entries = useMemo(() => {
+    const result = [...filteredEntries];
     result.sort((left, right) => {
       switch (sortMode) {
         case "traffic": {
-          const leftRate = left.uplinkRate + left.downlinkRate;
-          const rightRate = right.uplinkRate + right.downlinkRate;
+          const leftRate = left.row.uplinkRate + left.row.downlinkRate;
+          const rightRate = right.row.uplinkRate + right.row.downlinkRate;
           if (rightRate !== leftRate) {
             return rightRate - leftRate;
           }
           break;
         }
         case "trafficTotal": {
-          const leftTotal = left.uplinkTotal + left.downlinkTotal;
-          const rightTotal = right.uplinkTotal + right.downlinkTotal;
+          const leftTotal = left.row.uplinkTotal + left.row.downlinkTotal;
+          const rightTotal = right.row.uplinkTotal + right.row.downlinkTotal;
           if (rightTotal !== leftTotal) {
             return rightTotal > leftTotal ? 1 : -1;
           }
@@ -84,90 +214,118 @@ export function ConnectionsView() {
         default:
           break;
       }
-      const leftCreated = Number(left.connection.createdAt);
-      const rightCreated = Number(right.connection.createdAt);
+      const leftCreated = Number(left.row.connection.createdAt);
+      const rightCreated = Number(right.row.connection.createdAt);
       return rightCreated - leftCreated;
     });
     return result;
-  }, [connections.data.rows, stateFilter, sortMode, search]);
+  }, [filteredEntries, sortMode]);
+
+  const visibleEntries = useMemo(
+    () => (entries.length > MAX_VISIBLE_CONNECTIONS ? entries.slice(0, MAX_VISIBLE_CONNECTIONS) : entries),
+    [entries],
+  );
 
   const detailRow = detailId !== null ? (connections.data.rows.get(detailId) ?? null) : null;
   const detailActive = detailRow?.closedAt === null;
 
   return (
-    <div className="page">
+    <div className={viewMode === "table" ? cx("page", styles.tablePage) : "page"}>
       <PageHeader
         title={t("Connections")}
         actions={
-          <OthersMenu>
-            <MenuLabel>{t("State")}</MenuLabel>
-            {STATE_OPTIONS.map((option) => (
-              <MenuItem
-                key={option.value}
-                checked={stateFilter === option.value}
-                onSelect={() => {
-                  setStateFilter(option.value);
-                  saveConnectionStateFilter(option.value);
-                }}
-              >
-                {t(option.label)}
-              </MenuItem>
-            ))}
-            <div className="menu-divider" />
-            <MenuLabel>{t("Sort By")}</MenuLabel>
-            {SORT_OPTIONS.map((option) => (
-              <MenuItem
-                key={option.value}
-                checked={sortMode === option.value}
-                onSelect={() => {
-                  setSortMode(option.value);
-                  saveConnectionSortMode(option.value);
-                }}
-              >
-                {t(option.label)}
-              </MenuItem>
-            ))}
-            <div className="menu-divider" />
-            <MenuItem
+          <>
+            <IconButton
               danger
-              icon="close"
-              onSelect={() => {
+              disabled={connections.phase !== "active" || !hasAnyActive}
+              title={t("Close All Connections")}
+              aria-label={t("Close All Connections")}
+              onClick={() => {
                 void api.closeAllConnections().catch(showError);
               }}
             >
-              {t("Close All Connections")}
-            </MenuItem>
-          </OthersMenu>
+              <Icon name="close" />
+            </IconButton>
+            <OthersMenu>
+              <SubMenu label={t("State")} icon="filter_list">
+                {STATE_OPTIONS.map((option) => (
+                  <MenuItem
+                    key={option.value}
+                    checked={stateFilter === option.value}
+                    onSelect={() => {
+                      setStateFilter(option.value);
+                      saveConnectionStateFilter(option.value);
+                    }}
+                  >
+                    {t(option.label)}
+                  </MenuItem>
+                ))}
+              </SubMenu>
+              <SubMenu label={t("Sort By")} icon="swap_vert">
+                {SORT_OPTIONS.map((option) => (
+                  <MenuItem
+                    key={option.value}
+                    checked={sortMode === option.value}
+                    onSelect={() => {
+                      setSortMode(option.value);
+                      saveConnectionSortMode(option.value);
+                    }}
+                  >
+                    {t(option.label)}
+                  </MenuItem>
+                ))}
+              </SubMenu>
+            </OthersMenu>
+          </>
         }
       />
       <div className="field">
         <SearchInput value={search} onChange={setSearch} />
       </div>
-      <StreamStates
-        snapshot={connections}
-        loaded={connections.data.loaded}
-        empty={rows.length === 0}
-        emptyIcon="swap_vert"
-        emptyMessage={t(search.trim() !== "" ? "No matching connections" : EMPTY_MESSAGES[stateFilter])}
-      />
-      {connections.errorCode === Code.Unimplemented && connections.phase === "error" && (
-        <div className="hint" style={{ marginBottom: 12 }}>
-          {t("Connection tracking requires the Clash API to be configured in the running instance.")}
-        </div>
-      )}
-      {rows.slice(0, 500).map((row) => (
-        <ConnectionRowView
-          key={row.connection.id}
-          row={row}
-          selected={row.connection.id === detailId}
-          onOpen={setDetailId}
+      <div className={styles.viewContainer} ref={layoutRef}>
+        <StreamStates
+          snapshot={connections}
+          loaded={connections.data.loaded}
+          empty={entries.length === 0}
+          emptyIcon="swap_vert"
+          emptyMessage={t(search.trim() !== "" ? "No matching connections" : EMPTY_MESSAGES[stateFilter])}
         />
-      ))}
-      {rows.length > 500 && (
-        <div className="hint" style={{ textAlign: "center", padding: 8 }}>
-          {t("Showing first {limit} of {count} connections", { limit: 500, count: rows.length })}
-        </div>
-      )}
+        {connections.errorCode === Code.Unimplemented && connections.phase === "error" && (
+          <div className={cx("hint", styles.clashHint)}>
+            {t("Connection tracking requires the Clash API to be configured in the running instance.")}
+          </div>
+        )}
+        {visibleEntries.length > 0 &&
+          (viewMode === "card" ? (
+            <div className={styles.cardList}>
+              {visibleEntries.map((entry) => (
+                <ConnectionCard
+                  key={entry.row.connection.id}
+                  row={entry.row}
+                  fields={entry.fields}
+                  selected={entry.row.connection.id === detailId}
+                  onOpen={setDetailId}
+                />
+              ))}
+            </div>
+          ) : (
+            <ConnectionsTable
+              entries={visibleEntries}
+              selectedId={detailId}
+              fallbackWidth={containerWidth !== null ? Math.max(0, containerWidth - 2) : null}
+              now={now}
+              onOpen={setDetailId}
+            />
+          ))}
+        {entries.length > MAX_VISIBLE_CONNECTIONS && (
+          <div className={cx("hint", styles.limitHint)}>
+            {t("Showing first {limit} of {count} connections", {
+              limit: MAX_VISIBLE_CONNECTIONS,
+              count: entries.length,
+            })}
+          </div>
+        )}
+      </div>
       <DetailShell
         open={detailRow !== null}
         backLabel={t("Connections")}
@@ -193,118 +351,273 @@ export function ConnectionsView() {
   );
 }
 
-function matchesSearch(row: ConnectionRow, search: string): boolean {
-  const query = search.trim();
-  if (query === "") {
-    return true;
-  }
-  const connection = row.connection;
-  for (const token of query.split(/\s+/)) {
-    const separator = token.indexOf(":");
-    let matched: boolean;
-    if (separator > 0) {
-      const key = token.slice(0, separator).toLowerCase();
-      const value = token.slice(separator + 1).toLowerCase();
-      switch (key) {
-        case "network":
-          matched = connection.network.toLowerCase() === value;
-          break;
-        case "inbound":
-          matched = connection.inbound.toLowerCase().includes(value);
-          break;
-        case "inbound.type":
-          matched = connection.inboundType.toLowerCase().includes(value);
-          break;
-        case "source":
-          matched = connection.source.toLowerCase().includes(value);
-          break;
-        case "destination":
-          matched = connection.destination.toLowerCase().includes(value);
-          break;
-        case "outbound":
-          matched = connection.outbound.toLowerCase().includes(value);
-          break;
-        default:
-          matched = plainMatch(row, token.toLowerCase());
-          break;
-      }
-    } else {
-      matched = plainMatch(row, token.toLowerCase());
-    }
-    if (!matched) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function plainMatch(row: ConnectionRow, query: string): boolean {
-  const connection = row.connection;
-  return (
-    connection.destination.toLowerCase().includes(query) ||
-    connection.domain.toLowerCase().includes(query) ||
-    connection.source.toLowerCase().includes(query) ||
-    connection.outbound.toLowerCase().includes(query)
-  );
-}
-
-const ConnectionRowView = memo(function ConnectionRowView(props: {
+const ConnectionCard = memo(function ConnectionCard(props: {
   row: ConnectionRow;
+  fields: ConnectionFields;
   selected: boolean;
   onOpen: (id: string) => void;
 }) {
   const { t } = useI18n();
-  const row = props.row;
-  const connection = row.connection;
+  const { row, fields } = props;
   const active = row.closedAt === null;
-  const chain = [...connection.chainList].reverse();
+  const downloadText = active ? `${formatBytes(row.downlinkRate)}/s` : formatBytes(row.downlinkTotal);
+  const uploadText = active ? `${formatBytes(row.uplinkRate)}/s` : formatBytes(row.uplinkTotal);
+
   return (
     <button
       type="button"
-      className={cx(styles.connectionRow, props.selected && styles.selected)}
+      className={cx(styles.connectionCard, props.selected && styles.selected)}
       aria-expanded={props.selected}
-      onClick={() => props.onOpen(connection.id)}
+      onClick={() => props.onOpen(row.connection.id)}
     >
-      <div className={styles.head}>
-        <Badge>{connection.network.toUpperCase()}</Badge>
-        <span className={styles.destination}>{connection.domain || connection.destination}</span>
-        <span className={styles.spacer} />
-        <Badge tone={active ? "good" : "danger"}>{active ? t("Active") : t("Closed")}</Badge>
-      </div>
-      <div className={styles.columns}>
-        {active ? (
-          <>
-            <div>
-              <span>↑ {formatBytes(row.uplinkRate)}/s</span>
-              <span>↓ {formatBytes(row.downlinkRate)}/s</span>
-            </div>
-            <div>
-              <span>↑ {formatBytes(row.uplinkTotal)}</span>
-              <span>↓ {formatBytes(row.downlinkTotal)}</span>
-            </div>
-          </>
-        ) : (
-          <>
-            <div>
-              <span>↑ {formatBytes(row.uplinkTotal)}</span>
-              <span>↓ {formatBytes(row.downlinkTotal)}</span>
-            </div>
-            <div>
-              <span>{formatClockTime(Number(connection.createdAt))}</span>
-              <span>{formatDurationMs(row.closedAt! - Number(connection.createdAt))}</span>
-            </div>
-          </>
-        )}
-        <div className={styles.right}>
-          <span>
-            {connection.inboundType}/{connection.inbound}
+      <div className={styles.cardMain}>
+        <span className={styles.destination} dir="auto" title={fields.destination}>
+          {fields.destination}
+        </span>
+        <div className={styles.cardMeta}>
+          <span
+            className={cx(styles.metaNetwork, fields.network === "" && styles.mutedCell)}
+            title={fields.network || undefined}
+          >
+            {fields.network || "—"}
           </span>
-          <span>{active ? (chain[0] ?? connection.outbound) : chain.join(" / ")}</span>
+          <span className={styles.metaSlash} aria-hidden="true">
+            /
+          </span>
+          <span
+            className={cx(styles.metaOutbound, fields.outbound === "" && styles.mutedCell)}
+            dir="auto"
+            title={fields.outbound || undefined}
+          >
+            {fields.outbound || "—"}
+          </span>
+          <span className={styles.metaGap} aria-hidden="true" />
+          <span className={styles.metaDownload} title={`↓ ${downloadText}`}>
+            ↓ {downloadText}
+          </span>
+          <span className={styles.metaUploadSlot}>
+            <span className={styles.metaUploadInner}>
+              <span className={styles.metaGap} aria-hidden="true" />
+              <span className={styles.metaUpload} title={`↑ ${uploadText}`}>
+                ↑ {uploadText}
+              </span>
+            </span>
+          </span>
         </div>
       </div>
+      <Badge tone={active ? "good" : "danger"}>{active ? t("Active") : t("Closed")}</Badge>
     </button>
   );
 });
+
+function ConnectionsTable(props: {
+  entries: readonly PreparedConnectionEntry[];
+  selectedId: string | null;
+  fallbackWidth: number | null;
+  now: number;
+  onOpen: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const tableWrapRef = useRef<HTMLDivElement>(null);
+  const [wrapWidth, setWrapWidth] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const element = tableWrapRef.current;
+    if (!element) {
+      return;
+    }
+    const updateWidth = (nextWidth: number) => {
+      setWrapWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+    };
+    updateWidth(measureSubpixelInnerWidth(element));
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) {
+        return;
+      }
+      const inlineSize = entry.contentBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+      updateWidth(Math.floor(inlineSize));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const effectiveWidth =
+    wrapWidth !== null && wrapWidth > 0 ? wrapWidth : (props.fallbackWidth ?? 0);
+  const layout = useMemo(() => computeTableColumnWidths(effectiveWidth), [effectiveWidth]);
+
+  return (
+    <div className={styles.tableWrap} ref={tableWrapRef}>
+      <table
+        className={styles.connectionsTable}
+        style={{ width: layout.totalWidth }}
+        aria-label={t("Connections")}
+      >
+        <colgroup>
+          {TABLE_COLUMN_IDS.map((id) => (
+            <col key={id} style={{ width: layout.widths[id] }} />
+          ))}
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col" className={styles.statusCol}>
+              <span className={styles.srOnly}>{t("Status")}</span>
+            </th>
+            {TABLE_COLUMNS.map((column) => {
+              const label = t(column.label);
+              return (
+                <th
+                  key={column.key}
+                  scope="col"
+                  className={cx(styles.headerCell, column.alignEnd && styles.headerCellEnd)}
+                  title={label}
+                >
+                  <span className={styles.headerLabel}>{label}</span>
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {props.entries.map((entry) => (
+            <ConnectionTableRow
+              key={entry.row.connection.id}
+              row={entry.row}
+              fields={entry.fields}
+              selected={entry.row.connection.id === props.selectedId}
+              now={entry.row.closedAt === null ? props.now : 0}
+              onOpen={props.onOpen}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const ConnectionTableRow = memo(function ConnectionTableRow(props: {
+  row: ConnectionRow;
+  fields: ConnectionFields;
+  selected: boolean;
+  now: number;
+  onOpen: (id: string) => void;
+}) {
+  const { t } = useI18n();
+  const { row, fields } = props;
+  const active = row.closedAt === null;
+  const statusLabel = active ? t("Active") : t("Closed");
+  const duration = formatDurationMs(connectionDurationMs(row, props.now));
+
+  return (
+    <tr
+      className={cx(styles.connectionRow, props.selected && styles.selected)}
+      tabIndex={0}
+      aria-current={props.selected ? "true" : undefined}
+      onClick={() => {
+        const selection = window.getSelection();
+        if (selection !== null && !selection.isCollapsed && selection.toString() !== "") {
+          return;
+        }
+        props.onOpen(row.connection.id);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          props.onOpen(row.connection.id);
+        }
+      }}
+    >
+      <td className={styles.statusCol}>
+        <span
+          className={styles.statusCell}
+          role="img"
+          aria-label={statusLabel}
+          title={statusLabel}
+        >
+          <StateDot tone={active ? "good" : "bad"} />
+        </span>
+      </td>
+      <td>
+        {fields.process !== "" && (
+          <span className={styles.cellText} dir="auto" title={fields.process}>
+            {fields.process}
+          </span>
+        )}
+      </td>
+      <td>
+        <span
+          className={cx(styles.cellText, styles.destinationText)}
+          dir="auto"
+          title={fields.destination}
+        >
+          {fields.destination}
+        </span>
+      </td>
+      <td>
+        {fields.network !== "" && (
+          <span className={styles.cellText} dir="auto" title={fields.network}>
+            {fields.network}
+          </span>
+        )}
+      </td>
+      <td>
+        {fields.inbound !== "" && (
+          <span className={styles.cellText} dir="auto" title={fields.inbound}>
+            {fields.inbound}
+          </span>
+        )}
+      </td>
+      <td>
+        {fields.rule !== "" && (
+          <span className={styles.cellText} dir="auto" title={fields.rule}>
+            {fields.rule}
+          </span>
+        )}
+      </td>
+      <td>
+        {fields.outbound !== "" && (
+          <span className={styles.cellText} dir="auto" title={fields.outbound}>
+            {fields.outbound}
+          </span>
+        )}
+      </td>
+      <td className={cx(styles.numCell, !active && styles.mutedCell)}>
+        {active ? (
+          <span className={styles.ltrValue}>{formatBytes(row.downlinkRate)}/s</span>
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className={cx(styles.numCell, !active && styles.mutedCell)}>
+        {active ? (
+          <span className={styles.ltrValue}>{formatBytes(row.uplinkRate)}/s</span>
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className={styles.numCell}>
+        <span className={styles.ltrValue}>{formatBytes(row.downlinkTotal)}</span>
+      </td>
+      <td className={styles.numCell}>
+        <span className={styles.ltrValue}>{formatBytes(row.uplinkTotal)}</span>
+      </td>
+      <td className={styles.numCell}>
+        <span className={styles.ltrValue}>{duration}</span>
+      </td>
+    </tr>
+  );
+});
+
+function formatDetailProcess(processInfo: ProcessInfo): string {
+  const path = processInfo.processPath.trim();
+  if (path !== "" && processInfo.processId > 0) {
+    return `${path} (${processInfo.processId})`;
+  }
+  if (path !== "") {
+    return path;
+  }
+  return processInfo.processId > 0 ? String(processInfo.processId) : "";
+}
 
 function ConnectionDetailBody(props: { row: ConnectionRow; onClose: () => void }) {
   const api = useApi();
@@ -313,6 +626,17 @@ function ConnectionDetailBody(props: { row: ConnectionRow; onClose: () => void }
   const connection = row.connection;
   const active = row.closedAt === null;
   const chain = [...connection.chainList].reverse();
+  const processLabel = connection.processInfo ? formatDetailProcess(connection.processInfo) : "";
+  const processPackages = connection.processInfo
+    ? connection.processInfo.packageNames
+        .map((pkg) => pkg.trim())
+        .filter((pkg) => pkg !== "")
+        .join(", ")
+    : "";
+  const processUser = connection.processInfo?.userName.trim() ?? "";
+  const hasProcessDetails =
+    processLabel !== "" || processPackages !== "" || processUser !== "";
+
   return (
     <>
       <div className="hint" style={{ fontFamily: "var(--font-mono)" }}>
@@ -337,18 +661,16 @@ function ConnectionDetailBody(props: { row: ConnectionRow; onClose: () => void }
         <Line label={t("Protocol")} value={connection.protocol} />
         <Line label={t("User")} value={connection.user} />
         <Line label={t("From outbound")} value={connection.fromOutbound} />
-        <Line label={t("Match rule")} value={connection.rule} />
+        <Line label={t("Matched rule")} value={connection.rule} />
         <Line label={t("Outbound")} value={connection.outbound} />
         <Line label={t("Outbound type")} value={connection.outboundType} />
         {chain.length > 1 && <Line label={t("Chain")} value={chain.join(" / ")} />}
       </DetailSection>
-      {connection.processInfo && (
+      {hasProcessDetails && (
         <DetailSection title={t("Process")}>
-          <Line
-            label={t("Process")}
-            value={`${connection.processInfo.processPath} (${connection.processInfo.processId})`}
-          />
-          <Line label={t("User")} value={connection.processInfo.userName} />
+          <Line label={t("Process")} value={processLabel} />
+          <Line label={t("Package")} value={processPackages} />
+          <Line label={t("User")} value={processUser} />
         </DetailSection>
       )}
       {active && (

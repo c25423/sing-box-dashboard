@@ -1,0 +1,326 @@
+import { create } from "@bufbuild/protobuf";
+import { describe, expect, it } from "vitest";
+
+import type { ConnectionRow } from "../api/daemon";
+import { formatDurationMs } from "../api/format";
+import {
+  ConnectionSchema,
+  ProcessInfoSchema,
+  type ProcessInfo,
+} from "../gen/daemon/started_service_pb";
+import {
+  computeTableColumnWidths,
+  extractConnectionFields,
+  parseProcessName,
+  resolveConnectionViewMode,
+  resolveMeasuredContainerWidth,
+  TABLE_EXPANDABLE_COLUMNS,
+  TABLE_FALLBACK_VIEWPORT_WIDTH,
+  TABLE_FIXED_COLUMN_WIDTHS,
+  TABLE_MIN_CONTAINER_WIDTH,
+  TABLE_MIN_TOTAL_WIDTH,
+  TABLE_WIDTH_THROUGH_OUTBOUND,
+} from "./connectionModel";
+
+function makeProcessInfo(overrides: Partial<ProcessInfo> = {}): ProcessInfo {
+  return create(ProcessInfoSchema, {
+    processId: 1234,
+    userId: 501,
+    userName: "alice",
+    processPath: "",
+    packageNames: [],
+    ...overrides,
+  });
+}
+
+function makeRow(options: {
+  id: string;
+  inbound?: string;
+  inboundType?: string;
+  network?: string;
+  source?: string;
+  destination?: string;
+  domain?: string;
+  createdAt?: bigint;
+  closedAt?: number | null;
+  uplinkRate?: number;
+  downlinkRate?: number;
+  uplinkTotal?: bigint;
+  downlinkTotal?: bigint;
+  rule?: string;
+  outbound?: string;
+  chainList?: string[];
+  processInfo?: ProcessInfo;
+}): ConnectionRow {
+  return {
+    connection: create(ConnectionSchema, {
+      id: options.id,
+      inbound: options.inbound ?? "mixed-in",
+      inboundType: options.inboundType ?? "mixed",
+      network: options.network ?? "tcp",
+      source: options.source ?? "127.0.0.1:50000",
+      destination: options.destination ?? "93.184.216.34:443",
+      domain: options.domain ?? "",
+      createdAt: options.createdAt ?? 1_000_000n,
+      closedAt: options.closedAt !== undefined && options.closedAt !== null ? BigInt(options.closedAt) : 0n,
+      rule: options.rule ?? "",
+      outbound: options.outbound ?? "direct",
+      chainList: options.chainList ?? [],
+      processInfo: options.processInfo,
+    }),
+    uplinkRate: options.uplinkRate ?? 0,
+    downlinkRate: options.downlinkRate ?? 0,
+    uplinkTotal: options.uplinkTotal ?? 0n,
+    downlinkTotal: options.downlinkTotal ?? 0n,
+    closedAt: options.closedAt ?? null,
+  };
+}
+
+describe("parseProcessName", () => {
+  it("returns empty string when processInfo is missing or blank", () => {
+    expect(parseProcessName(undefined)).toBe("");
+    expect(parseProcessName(makeProcessInfo({ processPath: "", packageNames: [] }))).toBe("");
+    expect(parseProcessName(makeProcessInfo({ processPath: "   ", packageNames: ["  "] }))).toBe("");
+    expect(parseProcessName(makeProcessInfo({ processPath: "///" }))).toBe("");
+  });
+
+  it("extracts process executable names across macOS, Linux, and Windows paths", () => {
+    expect(
+      parseProcessName(
+        makeProcessInfo({
+          processPath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        }),
+      ),
+    ).toBe("Google Chrome");
+    expect(parseProcessName(makeProcessInfo({ processPath: "/usr/bin/curl" }))).toBe("curl");
+    expect(parseProcessName(makeProcessInfo({ processPath: "/usr/lib/firefox/firefox" }))).toBe(
+      "firefox",
+    );
+    expect(
+      parseProcessName(
+        makeProcessInfo({
+          processPath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+        }),
+      ),
+    ).toBe("chrome.exe");
+    expect(parseProcessName(makeProcessInfo({ processPath: "/usr/bin/curl/" }))).toBe("curl");
+    expect(parseProcessName(makeProcessInfo({ processPath: "curl" }))).toBe("curl");
+  });
+
+  it("prefers non-empty packageNames on Android over processPath", () => {
+    expect(
+      parseProcessName(
+        makeProcessInfo({
+          processPath: "/system/bin/app_process64",
+          packageNames: [" com.android.chrome ", ""],
+        }),
+      ),
+    ).toBe("com.android.chrome");
+    expect(
+      parseProcessName(
+        makeProcessInfo({
+          processPath: "",
+          packageNames: ["com.example.one", "com.example.two"],
+        }),
+      ),
+    ).toBe("com.example.one, com.example.two");
+  });
+});
+
+describe("resolveConnectionViewMode", () => {
+  it("always chooses card view on mobile regardless of container width", () => {
+    expect(
+      resolveConnectionViewMode({ isMobile: true, containerWidth: 688, viewportWidth: 720 }),
+    ).toBe("card");
+    expect(
+      resolveConnectionViewMode({ isMobile: true, containerWidth: 1000, viewportWidth: 720 }),
+    ).toBe("card");
+  });
+
+  it("switches monotonically on desktop at TABLE_MIN_CONTAINER_WIDTH", () => {
+    expect(
+      resolveConnectionViewMode({
+        isMobile: false,
+        containerWidth: TABLE_MIN_CONTAINER_WIDTH - 1,
+        viewportWidth: 1200,
+      }),
+    ).toBe("card");
+    expect(
+      resolveConnectionViewMode({
+        isMobile: false,
+        containerWidth: TABLE_MIN_CONTAINER_WIDTH,
+        viewportWidth: 900,
+      }),
+    ).toBe("table");
+  });
+
+  it("falls back to viewport width before the container is measured", () => {
+    expect(
+      resolveConnectionViewMode({
+        isMobile: false,
+        containerWidth: null,
+        viewportWidth: TABLE_FALLBACK_VIEWPORT_WIDTH - 1,
+      }),
+    ).toBe("card");
+    expect(
+      resolveConnectionViewMode({
+        isMobile: false,
+        containerWidth: 0,
+        viewportWidth: TABLE_FALLBACK_VIEWPORT_WIDTH,
+      }),
+    ).toBe("table");
+  });
+
+  it("ignores stale mobile container width across the 720px -> 721px breakpoint", () => {
+    const staleMobileMeasurement = { width: 688, isMobile: true };
+    const desktopWidth = resolveMeasuredContainerWidth(staleMobileMeasurement, false);
+    expect(desktopWidth).toBeNull();
+    expect(
+      resolveConnectionViewMode({
+        isMobile: false,
+        containerWidth: desktopWidth,
+        viewportWidth: 721,
+      }),
+    ).toBe("card");
+
+    const narrowDesktopMeasurement = { width: 700, isMobile: false };
+    expect(resolveMeasuredContainerWidth(narrowDesktopMeasurement, false)).toBe(700);
+    expect(
+      resolveConnectionViewMode({
+        isMobile: false,
+        containerWidth: resolveMeasuredContainerWidth(narrowDesktopMeasurement, false),
+        viewportWidth: TABLE_FALLBACK_VIEWPORT_WIDTH,
+      }),
+    ).toBe("card");
+
+    const freshDesktopMeasurement = { width: TABLE_MIN_CONTAINER_WIDTH, isMobile: false };
+    expect(resolveMeasuredContainerWidth(freshDesktopMeasurement, false)).toBe(
+      TABLE_MIN_CONTAINER_WIDTH,
+    );
+    expect(
+      resolveConnectionViewMode({
+        isMobile: false,
+        containerWidth: resolveMeasuredContainerWidth(freshDesktopMeasurement, false),
+        viewportWidth: TABLE_FALLBACK_VIEWPORT_WIDTH,
+      }),
+    ).toBe("table");
+  });
+
+  it("enables table view only once all columns through outbound fit", () => {
+    expect(TABLE_WIDTH_THROUGH_OUTBOUND).toBe(946);
+    expect(TABLE_MIN_CONTAINER_WIDTH).toBe(956);
+    expect(TABLE_FALLBACK_VIEWPORT_WIDTH).toBe(1260);
+    expect(TABLE_MIN_CONTAINER_WIDTH).toBeGreaterThanOrEqual(TABLE_WIDTH_THROUGH_OUTBOUND);
+  });
+});
+
+describe("extractConnectionFields", () => {
+  it("returns a referentially stable cached object for the same Connection instance", () => {
+    const row = makeRow({
+      id: "cached-1",
+      domain: "example.com",
+      network: "tcp",
+      inbound: "tun-in",
+      rule: "rule-a",
+      outbound: "direct",
+      processInfo: makeProcessInfo({ processPath: "/usr/bin/curl" }),
+    });
+    const first = extractConnectionFields(row.connection);
+    const second = extractConnectionFields(row.connection);
+    expect(first).toBe(second);
+  });
+});
+
+describe("formatDurationMs", () => {
+  it("clamps negative/invalid values and handles rounding boundaries monotonically", () => {
+    expect(formatDurationMs(-50)).toBe("0ms");
+    expect(formatDurationMs(Number.NaN)).toBe("0ms");
+    expect(formatDurationMs(0)).toBe("0ms");
+    expect(formatDurationMs(999.4)).toBe("999ms");
+    expect(formatDurationMs(999.6)).toBe("1.0s");
+    expect(formatDurationMs(9949)).toBe("9.9s");
+    expect(formatDurationMs(9950)).toBe("10s");
+    expect(formatDurationMs(59499)).toBe("59s");
+    expect(formatDurationMs(59500)).toBe("1m 0s");
+    expect(formatDurationMs(119499)).toBe("1m 59s");
+    expect(formatDurationMs(119500)).toBe("2m 0s");
+    expect(formatDurationMs(3_599_499)).toBe("59m 59s");
+    expect(formatDurationMs(3_599_500)).toBe("1h 0m");
+    expect(formatDurationMs(3_660_000)).toBe("1h 1m");
+  });
+});
+
+describe("computeTableColumnWidths", () => {
+  it("clamps to minimum column widths when availableWidth is narrower or invalid", () => {
+    for (const width of [0, -100, Number.NaN, 800, TABLE_MIN_TOTAL_WIDTH]) {
+      const layout = computeTableColumnWidths(width);
+      expect(layout.totalWidth).toBe(TABLE_MIN_TOTAL_WIDTH);
+      for (const [id, fixedWidth] of Object.entries(TABLE_FIXED_COLUMN_WIDTHS)) {
+        expect(layout.widths[id as keyof typeof layout.widths]).toBe(fixedWidth);
+      }
+      for (const spec of TABLE_EXPANDABLE_COLUMNS) {
+        expect(layout.widths[spec.key]).toBe(spec.minWidth);
+      }
+    }
+  });
+
+  it("keeps fixed columns constant regardless of width and matches exact pixel sum", () => {
+    for (const width of [
+      800,
+      TABLE_MIN_TOTAL_WIDTH,
+      TABLE_MIN_TOTAL_WIDTH + 1.7,
+      1500,
+      1600,
+      1919,
+      2560,
+      4000,
+    ]) {
+      const layout = computeTableColumnWidths(width);
+      const expectedTotal = Math.max(TABLE_MIN_TOTAL_WIDTH, Math.floor(width));
+      expect(layout.totalWidth).toBe(expectedTotal);
+
+      for (const [id, fixedWidth] of Object.entries(TABLE_FIXED_COLUMN_WIDTHS)) {
+        expect(layout.widths[id as keyof typeof layout.widths]).toBe(fixedWidth);
+      }
+      for (const spec of TABLE_EXPANDABLE_COLUMNS) {
+        expect(layout.widths[spec.key]).toBeGreaterThanOrEqual(spec.minWidth);
+      }
+
+      const sum = Object.values(layout.widths).reduce((acc, value) => acc + value, 0);
+      expect(sum).toBe(layout.totalWidth);
+    }
+  });
+
+  it("expands destination (4x), matched rule (2x), and process/inbound/outbound (1x) in 3 tiers", () => {
+    const baseline = computeTableColumnWidths(TABLE_MIN_TOTAL_WIDTH);
+    const expanded = computeTableColumnWidths(TABLE_MIN_TOTAL_WIDTH + 900);
+
+    expect(expanded.widths.destination - baseline.widths.destination).toBe(400);
+    expect(expanded.widths.rule - baseline.widths.rule).toBe(200);
+    expect(expanded.widths.process - baseline.widths.process).toBe(100);
+    expect(expanded.widths.inbound - baseline.widths.inbound).toBe(100);
+    expect(expanded.widths.outbound - baseline.widths.outbound).toBe(100);
+
+    for (const id of Object.keys(TABLE_FIXED_COLUMN_WIDTHS)) {
+      const key = id as keyof typeof TABLE_FIXED_COLUMN_WIDTHS;
+      expect(expanded.widths[key]).toBe(baseline.widths[key]);
+    }
+  });
+
+  it("enforces destination > rule > shared process/inbound/outbound minimum widths and compact type width", () => {
+    const minByKey = Object.fromEntries(
+      TABLE_EXPANDABLE_COLUMNS.map((spec) => [spec.key, spec.minWidth]),
+    );
+    expect(TABLE_FIXED_COLUMN_WIDTHS.network).toBe(64);
+    expect(TABLE_MIN_TOTAL_WIDTH).toBe(1520);
+    expect(minByKey.destination).toBe(240);
+    expect(minByKey.rule).toBe(192);
+    expect(minByKey.process).toBe(140);
+    expect(minByKey.inbound).toBe(140);
+    expect(minByKey.outbound).toBe(140);
+    expect(minByKey.destination).toBeGreaterThan(minByKey.rule);
+    expect(minByKey.rule).toBeGreaterThan(minByKey.process);
+    expect(minByKey.process).toBe(minByKey.inbound);
+    expect(minByKey.inbound).toBe(minByKey.outbound);
+  });
+});
