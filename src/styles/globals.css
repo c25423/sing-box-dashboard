@@ -110,9 +110,12 @@
   --scrollbar-thumb-hover: rgb(0 0 0 / 36%);
 }
 
+/* Standalone PWAs without black-translucent have an obscured top status-bar
+   inset, so 100vh exceeds the unobscured viewport by the status-bar height and
+   makes the outer page scrollable. Use 100% (matching html/body/#root) instead. */
 @media (display-mode: standalone), (display-mode: fullscreen) {
   :root {
-    --app-height: 100vh;
+    --app-height: 100%;
   }
 }
 
@@ -307,13 +310,6 @@
   body,
   #root {
     height: 100%;
-  }
-
-  @media (display-mode: standalone), (display-mode: fullscreen) {
-    html,
-    body {
-      height: 100vh;
-    }
   }
 
   html,
