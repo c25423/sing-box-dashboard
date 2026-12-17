@@ -343,22 +343,26 @@
   }
 }
 
+/* Status bar tint and top scroll-pocket blur suppression probe for iOS/iPadOS 26
+   WebKit (Safari and standalone PWA). WebKit's fixedContainerEdges() hit-tests
+   near the top midpoint (ignoring pointer-events) and requires a fixed element
+   with height > 10px, width >= 90%, opacity >= 0.1, and a non-transparent
+   computed background-color. Using background-clip: text on this empty element
+   satisfies fixedContainerEdges() across all viewports while painting 0 DOM
+   pixels over sidebars, modals, or headers, and z-index: 100 keeps it above
+   all app overlays (z-40/z-50). */
 .statusbar-tint {
-  display: none;
-}
-
-@media (max-width: 767px), (orientation: landscape) and (max-height: 500px) and (max-width: 1023px) {
-  .statusbar-tint {
-    position: fixed;
-    top: 0;
-    right: 0;
-    left: 0;
-    z-index: 30;
-    display: block;
-    height: 6px;
-    pointer-events: none;
-    background: var(--surface-hex);
-  }
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 100;
+  display: block;
+  height: 16px;
+  pointer-events: none;
+  background-color: var(--surface-hex);
+  -webkit-background-clip: text;
+  background-clip: text;
 }
 
 @utility pt-safe {

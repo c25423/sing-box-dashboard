@@ -296,6 +296,8 @@ export function AppSidebar({
       ) : null}
 
       {showScrim ? (
+        // Paint the scrim dim on ::before so the fixed element stays transparent
+        // and does not poison iOS/iPadOS 26 WebKit edge sampling (WebKit bug 300965).
         <div
           aria-hidden="true"
           onClick={() => {
@@ -305,8 +307,10 @@ export function AppSidebar({
             onClose("scrim");
           }}
           className={cn(
-            "fixed inset-0 z-40 touch-none",
-            isMobile ? "bg-black/30 dark:bg-black/50" : "bg-black/25 dark:bg-black/45",
+            "fixed inset-0 z-40 touch-none before:pointer-events-none before:absolute before:inset-0 before:content-['']",
+            isMobile
+              ? "before:bg-black/30 dark:before:bg-black/50"
+              : "before:bg-black/25 dark:before:bg-black/45",
           )}
         />
       ) : null}

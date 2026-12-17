@@ -30,10 +30,13 @@ function DialogOverlay({
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Backdrop>) {
   return (
+    // Paint dim, blur, and fade animations on ::before so the fixed backdrop
+    // stays transparent (avoiding iOS/iPadOS 26 WebKit bug 300965 edge tinting)
+    // and never becomes a Backdrop Root during transitions.
     <DialogPrimitive.Backdrop
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 isolate z-50 bg-black/30 duration-100 supports-backdrop-filter:backdrop-blur-sm data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 z-50 before:pointer-events-none before:absolute before:inset-0 before:bg-black/30 before:content-[''] before:duration-100 supports-backdrop-filter:before:backdrop-blur-sm data-open:before:animate-in data-open:before:fade-in-0 data-closed:before:animate-out data-closed:before:fade-out-0 data-closed:before:fill-mode-forwards",
         className,
       )}
       {...props}

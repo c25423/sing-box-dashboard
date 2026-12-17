@@ -388,10 +388,11 @@ export function applyTheme(preference: ThemePreference) {
     meta.setAttribute("content", surfaceHex);
   });
 
-  // iOS 26 Safari ignores theme-color and tints the status bar from the
-  // .statusbar-tint probe (see globals.css). It only samples a fixed element
-  // when a new node enters the render tree: color changes on a registered
-  // element go unnoticed, and removals are dropped too (WebKit bug 300965).
+  // iOS/iPadOS 26 WebKit ignores theme-color and samples .statusbar-tint
+  // (see globals.css) for both status-bar tinting and top scroll-pocket blur
+  // suppression. It only re-samples when a new node enters the render tree:
+  // color changes on a registered element go unnoticed, and removals are
+  // dropped too (WebKit bug 300965).
   const tint = document.getElementById("statusbar-tint");
   if (tint) {
     const fresh = tint.cloneNode(true) as HTMLElement;

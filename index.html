@@ -4,13 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <!-- iOS 26 Safari ignores theme-color and samples #statusbar-tint instead. -->
+    <!-- iOS/iPadOS 26 WebKit ignores theme-color and samples #statusbar-tint instead. -->
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="sing-box" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <script>
       // iOS Safari samples the canvas color for its chrome before first paint.
       (function () {
@@ -89,7 +88,7 @@
     <title>sing-box dashboard</title>
   </head>
   <body>
-    <!-- iOS 26 Safari samples this fixed element for the status bar tint. -->
+    <!-- iOS/iPadOS 26 WebKit samples this zero-paint fixed probe for the status bar tint and to suppress the top scroll-pocket blur. -->
     <div id="statusbar-tint" class="statusbar-tint" aria-hidden="true"></div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
