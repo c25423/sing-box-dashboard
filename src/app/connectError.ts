@@ -1,3 +1,4 @@
+import type { Code } from "@connectrpc/connect";
 import { useEffect, useState } from "react";
 
 import { serverConnectUrl } from "../api/config";
@@ -24,6 +25,7 @@ const DIAGNOSIS_MESSAGES: Record<ConnectionDiagnosis, MessageKey> = {
 export function useDiagnosedConnectError(
   message: string | null,
   serverUrl: string,
+  errorCode?: Code,
 ): string | null {
   const { t } = useI18n();
   const opaque = message !== null && isOpaqueNetworkError(message);
@@ -44,7 +46,7 @@ export function useDiagnosedConnectError(
   if (message === null) {
     return null;
   }
-  if (isUnknownServiceError(message)) {
+  if (isUnknownServiceError(message, errorCode)) {
     return `${message} — ${t("This is not a sing-box API service, or the path is incorrect.")}`;
   }
   return diagnosis === null ? message : `${message} — ${t(DIAGNOSIS_MESSAGES[diagnosis])}`;

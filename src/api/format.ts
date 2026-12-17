@@ -7,24 +7,60 @@ export function pad2(value: number): string {
 }
 
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
+const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 const abbreviatedDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 const relativeTimeFormatters = new Map<string, Intl.RelativeTimeFormat>();
 
+function dateTimeFormatter(locale?: string): Intl.DateTimeFormat {
+  const normalized = locale || undefined;
+  const key = normalized ?? "";
+  let formatter = dateTimeFormatters.get(key);
+  if (formatter === undefined) {
+    const options: Intl.DateTimeFormatOptions = {
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+      second: "numeric",
+    };
+    try {
+      formatter = new Intl.DateTimeFormat(normalized, options);
+    } catch {
+      formatter = new Intl.DateTimeFormat(undefined, options);
+    }
+    dateTimeFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
 function abbreviatedDateTimeFormatter(locale?: string): Intl.DateTimeFormat {
-  const key = locale ?? "";
+  const normalized = locale || undefined;
+  const key = normalized ?? "";
   let formatter = abbreviatedDateTimeFormatters.get(key);
   if (formatter === undefined) {
-    formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
+    const options: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+    try {
+      formatter = new Intl.DateTimeFormat(normalized, options);
+    } catch {
+      formatter = new Intl.DateTimeFormat(undefined, options);
+    }
     abbreviatedDateTimeFormatters.set(key, formatter);
   }
   return formatter;
 }
 
 function relativeTimeFormatter(locale?: string): Intl.RelativeTimeFormat {
-  const key = locale ?? "";
+  const normalized = locale || undefined;
+  const key = normalized ?? "";
   let formatter = relativeTimeFormatters.get(key);
   if (formatter === undefined) {
-    formatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+    const options: Intl.RelativeTimeFormatOptions = { numeric: "auto" };
+    try {
+      formatter = new Intl.RelativeTimeFormat(normalized, options);
+    } catch {
+      formatter = new Intl.RelativeTimeFormat(undefined, options);
+    }
     relativeTimeFormatters.set(key, formatter);
   }
   return formatter;
@@ -99,7 +135,7 @@ export function formatClockTime(timestampMs: number): string {
 }
 
 export function formatDateTime(timestampMs: number, locale?: string): string {
-  return new Date(timestampMs).toLocaleString(locale);
+  return dateTimeFormatter(locale).format(new Date(timestampMs));
 }
 
 export function formatAbbreviatedDateTime(timestampMs: number, locale?: string): string {

@@ -1,4 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  Check,
+  ChevronRight,
+  Code2,
+  ExternalLink,
+  FileText,
+  Globe,
+  Loader2,
+  Palette,
+  Pencil,
+  Plus,
+  Search,
+  Server as ServerIcon,
+  SlidersHorizontal,
+  SunMoon,
+  Terminal,
+  Trash2,
+} from "lucide-react";
 
 import {
   createServerId,
@@ -8,675 +27,390 @@ import {
   upsertServer,
   type Server,
   type ServersState,
-} from "../api/config";
-import { formatBytes } from "../api/format";
-import { useStream } from "../api/stream";
-import { navigate, useApi, type AccentPreference, type ThemePreference } from "../app/context";
-import { useDesktopHost, useLocalDesktopHost } from "../app/desktop";
-import type { DesktopHost, DesktopSettingsState, DesktopUpdateTrack } from "../app/desktop";
+} from "@/api/config";
+import {
+  ACCENT_PRESETS,
+  isAccentPreset,
+  navigate,
+  normalizeAccentColor,
+  type AccentPreference,
+  type AccentPreset,
+  type ThemePreference,
+} from "@/app/context";
 import {
   loadDisableDeprecatedWarnings,
   saveDisableDeprecatedWarnings,
-} from "../app/deprecatedWarnings";
-import { showError } from "../app/errorStore";
-import { ServiceStatus_Type } from "../gen/daemon/started_service_pb";
-import { LanguageSelect, useI18n } from "../app/i18n";
-import { Icon } from "../components/Icon";
-import { PageHeader } from "../components/PageHeader";
-import { ReachabilityIndicator, useServerReachability } from "../components/ReachabilityIndicator";
-import { Button, Dialog, Field, IconButton, MenuItem, MenuLink, NavRow, SecretInput, Select, Spinner, ThemeMenu, ThemeSelect, useContextMenu } from "../components/ui";
+} from "@/app/deprecatedWarnings";
+import { useTerminalConfig } from "@/app/hooks";
+import { LanguageSelect, useI18n, type MessageKey } from "@/app/i18n";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { EmptyState } from "@/components/shared/EmptyState";
+import {
+  ReachabilityIndicator,
+  useServerReachability,
+} from "@/components/shared/ReachabilityIndicator";
+import { SearchInput } from "@/components/shared/SearchInput";
+import { SecretInput } from "@/components/shared/SecretInput";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+  DrawerTrigger,
+} from "@/components/ui/drawer";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
+import { useViewport } from "@/hooks/useViewport";
 import {
   DEFAULT_DARK_THEME_NAME,
   DEFAULT_LIGHT_THEME_NAME,
   loadTerminalConfig,
   saveTerminalConfig,
   type TerminalConfig,
-} from "../lib/tailscaleSSH";
-import { parseCustomTheme, type Scheme, type TerminalThemeEntry } from "../lib/terminalTheme";
-import { openUpdateDialog, useUpdatesState } from "./UpdateViews";
-import styles from "./SettingsView.module.css";
-import { cx } from "../lib/cx";
+} from "@/lib/tailscaleSSH";
+import {
+  DEFAULT_TERMINAL_FONT_NAME,
+  parseCustomTheme,
+  type Scheme,
+  type TerminalThemeEntry,
+} from "@/lib/terminalTheme";
+import { cn } from "@/lib/utils";
+
+export { LanguageSelect, SecretInput };
+
+const ACCENT_META: Record<AccentPreset, { label: MessageKey; color?: string }> = {
+  default: { label: "Monochrome" },
+  blue: { label: "Blue", color: "#007aff" },
+  purple: { label: "Purple", color: "#9333ea" },
+  pink: { label: "Pink", color: "#e11d74" },
+  red: { label: "Red", color: "#dc2626" },
+  orange: { label: "Orange", color: "#ea580c" },
+  yellow: { label: "Yellow", color: "#eab308" },
+  green: { label: "Green", color: "#16a34a" },
+  graphite: { label: "Graphite", color: "#6b7280" },
+};
+
+export function AppearanceSelect({
+  value,
+  onChange,
+  className,
+}: {
+  value: ThemePreference;
+  onChange: (value: ThemePreference) => void;
+  className?: string;
+}) {
+  const { t } = useI18n();
+
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => onChange(next as ThemePreference)}
+      items={{
+        auto: t("System"),
+        light: t("Light"),
+        dark: t("Dark"),
+      }}
+    >
+      <SelectTrigger className={className} aria-label={t("Appearance")}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="auto">{t("System")}</SelectItem>
+        <SelectItem value="light">{t("Light")}</SelectItem>
+        <SelectItem value="dark">{t("Dark")}</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function AccentPicker({
+  value,
+  onChange,
+  className,
+}: {
+  value: AccentPreference;
+  onChange: (value: AccentPreference) => void;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const { isMobile } = useViewport();
+  const [open, setOpen] = useState(false);
+  const customValue = !isAccentPreset(value) ? value : "";
+  const [hexDraft, setHexDraft] = useState(customValue);
+
+  const activeLabel = isAccentPreset(value) ? t(ACCENT_META[value].label) : value;
+  const pickerColor = customValue || "#007aff";
+  const hexInvalid = hexDraft.trim() !== "" && normalizeAccentColor(hexDraft) === null;
+
+  const triggerButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      aria-label={t("Theme")}
+      className={cn(
+        "h-9 gap-2 rounded-full border border-transparent bg-input/50 px-3 font-normal hover:bg-input/70 dark:bg-input/80 dark:hover:bg-input",
+        className,
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className="size-3.5 shrink-0 rounded-full ring-1 ring-foreground/15"
+        style={{ backgroundColor: "var(--accent-swatch)" }}
+      />
+      <span className="truncate">{activeLabel}</span>
+    </Button>
+  );
+
+  const pickerBody = (
+    <>
+      <div className="grid grid-cols-3 gap-1.5">
+        {ACCENT_PRESETS.map((preset) => {
+          const meta = ACCENT_META[preset];
+          const selected = value === preset;
+          return (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => {
+                onChange(preset);
+                setOpen(false);
+              }}
+              className={cn(
+                "flex items-center gap-1.5 rounded-2xl px-2.5 py-2 text-start text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                selected
+                  ? "bg-accent font-semibold text-accent-foreground"
+                  : "font-normal text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+              )}
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "flex size-3.5 shrink-0 items-center justify-center rounded-full ring-1 ring-foreground/15",
+                  preset === "default" && "bg-foreground text-background",
+                )}
+                style={meta.color ? { backgroundColor: meta.color } : undefined}
+              >
+                {selected ? (
+                  <Check
+                    className={cn(
+                      "size-2.5 stroke-[3]",
+                      preset === "default"
+                        ? "text-background"
+                        : preset === "yellow"
+                          ? "text-neutral-950"
+                          : "text-white",
+                    )}
+                  />
+                ) : null}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{t(meta.label)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <Separator />
+
+      <div className="space-y-2">
+        <div className="text-xs font-semibold text-muted-foreground">{t("Custom color")}</div>
+        <div className="flex items-center gap-2">
+          <label className="relative flex size-9 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-border transition-[box-shadow,border-color] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
+            <span className="size-full" style={{ backgroundColor: pickerColor }} />
+            <input
+              type="color"
+              aria-label={t("Custom color")}
+              value={pickerColor}
+              onChange={(event) => {
+                const next = event.target.value.toLowerCase();
+                setHexDraft(next);
+                onChange(next);
+              }}
+              className="absolute inset-0 cursor-pointer opacity-0"
+            />
+          </label>
+          <Input
+            dir="ltr"
+            value={hexDraft}
+            placeholder="#007aff"
+            aria-label={t("Custom color")}
+            aria-invalid={hexInvalid || undefined}
+            onChange={(event) => {
+              const raw = event.target.value;
+              setHexDraft(raw);
+              const normalized = normalizeAccentColor(raw);
+              if (normalized !== null) {
+                onChange(normalized);
+              }
+            }}
+            className="tabular-mono"
+          />
+        </div>
+      </div>
+    </>
+  );
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (nextOpen) {
+      setHexDraft(!isAccentPreset(value) ? value : "");
+    }
+  };
+
+  if (isMobile) {
+    return (
+      <Drawer open={open} onOpenChange={handleOpenChange}>
+        <DrawerTrigger render={triggerButton} />
+        <DrawerContent>
+          <DrawerHeader className="border-b border-border/60">
+            <DrawerTitle>{t("Theme")}</DrawerTitle>
+            <DrawerDescription className="sr-only">{t("Theme")}</DrawerDescription>
+          </DrawerHeader>
+          <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4">{pickerBody}</div>
+          <DrawerFooter>
+            <DrawerClose render={<Button type="button" variant="outline" />}>
+              {t("Close")}
+            </DrawerClose>
+          </DrawerFooter>
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger render={triggerButton} />
+      <PopoverContent
+        align="end"
+        collisionPadding={16}
+        className="max-h-(--available-height) w-72 gap-3 overflow-y-auto rounded-3xl p-3.5"
+      >
+        {pickerBody}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function SettingsNavRow({
+  icon,
+  title,
+  onClick,
+  href,
+}: {
+  icon: ReactNode;
+  title: string;
+  onClick?: () => void;
+  href?: string;
+}) {
+  const content = (
+    <>
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm font-normal text-foreground">
+        {title}
+      </span>
+      {href ? (
+        <ExternalLink className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      ) : (
+        <ChevronRight
+          className="size-4 shrink-0 text-muted-foreground rtl:rotate-180"
+          aria-hidden="true"
+        />
+      )}
+    </>
+  );
+
+  const rowClassName =
+    "flex w-full items-center gap-3 px-4 py-3 text-start transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50";
+
+  if (href) {
+    return (
+      <a href={href} target="_blank" rel="noreferrer" className={rowClassName}>
+        {content}
+      </a>
+    );
+  }
+
+  return (
+    <button type="button" onClick={onClick} className={rowClassName}>
+      {content}
+    </button>
+  );
+}
 
 export function SettingsView() {
   const { t } = useI18n();
-  const host = useDesktopHost();
-  const localHost = useLocalDesktopHost();
 
   return (
-    <div className="page">
+    <div className="space-y-6">
       <PageHeader title={t("Settings")} />
-      <div className="settings-stack">
-        <div className="nav-list">
-          {host === null && (
-            <NavRow
-              icon="tune"
-              title={t("Preferences")}
-              onClick={() => navigate("settings/preferences")}
-            />
-          )}
-          {host !== null && (
-            <NavRow icon="info" title={t("App")} onClick={() => navigate("settings/app")} />
-          )}
-          {localHost !== null && (
-            <NavRow
-              icon="memory"
-              title={t("Core")}
-              onClick={() => navigate("settings/core")}
-            />
-          )}
-          <NavRow
-            icon="dns"
-            title={host !== null ? t("Remote Control") : t("Servers")}
+
+      <div className="space-y-6">
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          <SettingsNavRow
+            icon={<SlidersHorizontal className="size-4" />}
+            title={t("Preferences")}
+            onClick={() => navigate("settings/preferences")}
+          />
+          <SettingsNavRow
+            icon={<ServerIcon className="size-4" />}
+            title={t("Servers")}
             onClick={() => navigate("settings/servers")}
           />
         </div>
-        <div>
-          <div className="list-section-title">{t("About")}</div>
-          <div className="nav-list">
-            <NavRow
-              icon="description"
+
+        <div className="space-y-2">
+          <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+            {t("About")}
+          </h2>
+          <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+            <SettingsNavRow
+              icon={<FileText className="size-4" />}
               title={t("Documentation")}
               href="https://sing-box.sagernet.org"
-              contextMenu={
-                host !== null ? (
-                  <>
-                    <MenuLink href="https://sing-box.sagernet.org/changelog/">
-                      {t("Changelog")}
-                    </MenuLink>
-                    <MenuLink href="https://sing-box.sagernet.org/configuration/">
-                      {t("Configuration")}
-                    </MenuLink>
-                  </>
-                ) : undefined
-              }
             />
-            <NavRow
-              icon="code"
+            <SettingsNavRow
+              icon={<Code2 className="size-4" />}
               title={t("Source Code")}
-              href={
-                host !== null
-                  ? "https://github.com/SagerNet/sing-box"
-                  : "https://github.com/SagerNet/sing-box-dashboard"
-              }
-              contextMenu={
-                host !== null ? (
-                  <MenuLink href="https://github.com/SagerNet/sing-box/releases">
-                    {t("Releases")}
-                  </MenuLink>
-                ) : undefined
-              }
+              href="https://github.com/SagerNet/sing-box-dashboard"
             />
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-export function AppSettingsView(props: {
-  theme: ThemePreference;
-  onThemeChange: (theme: ThemePreference) => void;
-  accent: AccentPreference;
-  onAccentChange: (accent: AccentPreference) => void;
-}) {
-  const host = useDesktopHost();
-  if (host === null) {
-    return null;
-  }
-  return <AppSettingsContent host={host} {...props} />;
-}
-
-function AppSettingsContent({
-  host,
-  ...preferences
-}: {
-  host: DesktopHost;
-  theme: ThemePreference;
-  onThemeChange: (theme: ThemePreference) => void;
-  accent: AccentPreference;
-  onAccentChange: (accent: AccentPreference) => void;
-}) {
-  const { t } = useI18n();
-  const [settings, setSettings] = useState<DesktopSettingsState | null>(null);
-  const [cacheSize, setCacheSize] = useState<number | null>(null);
-  const [clearing, setClearing] = useState(false);
-  const [savingOpenAtLogin, setSavingOpenAtLogin] = useState(false);
-
-  useEffect(() => {
-    let stale = false;
-    host.settings
-      .get()
-      .then((value) => {
-        if (!stale) {
-          setSettings(() => value);
-        }
-      })
-      .catch(showError);
-    host.settings
-      .cacheSize()
-      .then((value) => {
-        if (!stale) {
-          setCacheSize(() => value);
-        }
-      })
-      .catch(showError);
-    return () => {
-      stale = true;
-    };
-  }, [host]);
-
-  const clearCache = () => {
-    setClearing(true);
-    host.settings
-      .clearCache()
-      .then(() => host.settings.cacheSize())
-      .then(setCacheSize)
-      .catch(showError)
-      .finally(() => setClearing(false));
-  };
-
-  const refreshOpenAtLogin = () =>
-    host.settings.get().then(({ openAtLogin }) => {
-      setSettings((current) =>
-        current === null ? current : { ...current, openAtLogin },
-      );
-    });
-
-  return (
-    <div className="page">
-      <SettingsPageHeader title={t("App")} />
-      <div className="settings-stack">
-        {settings === null ? (
-          <Spinner />
-        ) : (
-          <>
-            <div className={styles.settingsList}>
-              <div className="settings-row">
-                <span className="settings-row-label">{t("Language")}</span>
-                <LanguageSelect />
-              </div>
-              <div className="settings-row">
-                <span className="settings-row-label">{t("Appearance")}</span>
-                <ThemeSelect theme={preferences.theme} onChange={preferences.onThemeChange} />
-              </div>
-              <div className="settings-row">
-                <span className="settings-row-label">{t("Theme")}</span>
-                <ThemeMenu accent={preferences.accent} onChange={preferences.onAccentChange} />
-              </div>
-              <div className="settings-row">
-                <span className="settings-row-label">{t("Start At Login")}</span>
-                <button
-                  type="button"
-                  className={settings.openAtLogin ? "switch on" : "switch"}
-                  role="switch"
-                  aria-checked={settings.openAtLogin}
-                  aria-label={t("Start At Login")}
-                  disabled={savingOpenAtLogin}
-                  onClick={() => {
-                    const value = !settings.openAtLogin;
-                    setSettings({ ...settings, openAtLogin: value });
-                    setSavingOpenAtLogin(true);
-                    host.settings
-                      .setOpenAtLogin(value)
-                      .then(refreshOpenAtLogin)
-                      .catch((error) => {
-                        showError(error);
-                        return refreshOpenAtLogin().catch(showError);
-                      })
-                      .finally(() => setSavingOpenAtLogin(false));
-                  }}
-                />
-              </div>
-              <div className="settings-row">
-                <span className="settings-row-label">{t("Enable Tray")}</span>
-                <button
-                  type="button"
-                  className={settings.trayEnabled ? "switch on" : "switch"}
-                  role="switch"
-                  aria-checked={settings.trayEnabled}
-                  aria-label={t("Enable Tray")}
-                  onClick={() => {
-                    const value = !settings.trayEnabled;
-                    setSettings({
-                      ...settings,
-                      trayEnabled: value,
-                    });
-                    host.settings.setTrayEnabled(value).catch(showError);
-                  }}
-                />
-              </div>
-              {settings.trayEnabled && (
-                <div className="settings-row">
-                  <span className="settings-row-label">{t("Keep Tray in Background")}</span>
-                  <button
-                    type="button"
-                    className={settings.trayInBackground ? "switch on" : "switch"}
-                    role="switch"
-                    aria-checked={settings.trayInBackground}
-                    aria-label={t("Keep Tray in Background")}
-                    onClick={() => {
-                      const value = !settings.trayInBackground;
-                      setSettings({ ...settings, trayInBackground: value });
-                      host.settings.setTrayInBackground(value).catch(showError);
-                    }}
-                  />
-                </div>
-              )}
-              <div className="settings-row">
-                <span className="settings-row-label">{t("Cache Size")}</span>
-                {cacheSize === null ? (
-                  <Spinner />
-                ) : (
-                  <span className="nav-row-detail">{formatBytes(cacheSize)}</span>
-                )}
-              </div>
-              {cacheSize !== null && cacheSize > 0 && (
-                <button
-                  type="button"
-                  className={cx("settings-row", styles.destructiveRow)}
-                  disabled={clearing}
-                  onClick={clearCache}
-                >
-                  <span className="settings-row-label">{t("Clear Cache")}</span>
-                  {clearing && <Spinner />}
-                </button>
-              )}
-            </div>
-            <UpdateSettingsSection host={host} />
-            <div>
-              <div className="list-section-title">Tailscale</div>
-              <div className="nav-list">
-                <NavRow
-                  icon="terminal"
-                  title={t("Terminal Configuration")}
-                  onClick={() => navigate("settings/preferences/terminal")}
-                />
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function UpdateSettingsSection({ host }: { host: DesktopHost }) {
-  const { t } = useI18n();
-  const updates = useUpdatesState(host);
-  const [noUpdatesVisible, setNoUpdatesVisible] = useState(false);
-  const [githubTokenVisible, setGitHubTokenVisible] = useState(false);
-  const [githubToken, setGitHubToken] = useState("");
-  const [githubTokenLoading, setGitHubTokenLoading] = useState(false);
-  const [githubTokenSaving, setGitHubTokenSaving] = useState(false);
-
-  if (updates === null || !updates.supported) {
-    return null;
-  }
-
-  const checkNow = () => {
-    host.updates
-      .check()
-      .then((info) => {
-        if (info !== null) {
-          openUpdateDialog();
-        } else {
-          setNoUpdatesVisible(true);
-        }
-      })
-      .catch(showError);
-  };
-
-  const editGitHubToken = () => {
-    setGitHubToken("");
-    setGitHubTokenVisible(true);
-    setGitHubTokenLoading(true);
-    host.updates
-      .getGitHubToken()
-      .then(setGitHubToken)
-      .catch((error) => {
-        setGitHubTokenVisible(false);
-        showError(error);
-      })
-      .finally(() => setGitHubTokenLoading(false));
-  };
-
-  const saveGitHubToken = () => {
-    setGitHubTokenSaving(true);
-    host.updates
-      .setGitHubToken(githubToken)
-      .then(() => setGitHubTokenVisible(false))
-      .catch(showError)
-      .finally(() => setGitHubTokenSaving(false));
-  };
-
-  const githubTokenBusy = githubTokenLoading || githubTokenSaving;
-
-  return (
-    <div>
-      <div className="list-section-title">{t("Update")}</div>
-      <div className={styles.settingsList}>
-        <div className="settings-row">
-          <span className="settings-row-label">{t("Update Track")}</span>
-          <Select<DesktopUpdateTrack>
-            inline
-            options={[
-              { value: "stable", label: t("Stable") },
-              { value: "beta", label: t("Beta") },
-            ]}
-            value={updates.track}
-            onChange={(track) => {
-              void host.updates.setTrack(track).catch(showError);
-            }}
-          />
-        </div>
-        <button type="button" className="settings-row" onClick={editGitHubToken}>
-          <span className="settings-row-label">{t("GitHub Token")}</span>
-          <Icon name="keyboard_arrow_right" size={14} />
-        </button>
-        <div className="settings-row">
-          <span className="settings-row-label">{t("Automatic Update Check")}</span>
-          <button
-            type="button"
-            className={updates.checkUpdateEnabled ? "switch on" : "switch"}
-            role="switch"
-            aria-checked={updates.checkUpdateEnabled}
-            aria-label={t("Automatic Update Check")}
-            onClick={() => {
-              void host.updates
-                .setCheckUpdateEnabled(!updates.checkUpdateEnabled)
-                .catch(showError);
-            }}
-          />
-        </div>
-        <button
-          type="button"
-          className="settings-row"
-          disabled={updates.checking}
-          onClick={checkNow}
-        >
-          <span className="settings-row-label">{t("Check Update")}</span>
-          {updates.checking && <Spinner />}
-        </button>
-        {updates.info !== null && (
-          <button type="button" className="settings-row" onClick={openUpdateDialog}>
-            <span className="settings-row-label">
-              {t("New version available: {version}", { version: updates.info.versionName })}
-            </span>
-            <Icon name="keyboard_arrow_right" size={14} />
-          </button>
-        )}
-      </div>
-      {noUpdatesVisible && (
-        <Dialog onClose={() => setNoUpdatesVisible(false)}>
-          <h3>{t("Check Update")}</h3>
-          <p className="dialog-message">{t("No updates available")}</p>
-          <div className="row-actions dialog-actions">
-            <Button variant="primary" onClick={() => setNoUpdatesVisible(false)}>
-              {t("Ok")}
-            </Button>
-          </div>
-        </Dialog>
-      )}
-      {githubTokenVisible && (
-        <Dialog
-          onClose={() => {
-            if (!githubTokenBusy) {
-              setGitHubTokenVisible(false);
-            }
-          }}
-        >
-          <h3>{t("GitHub Token")}</h3>
-          {githubTokenLoading ? (
-            <Spinner />
-          ) : (
-            <Field label={t("GitHub Token")}>
-              <SecretInput
-                value={githubToken}
-                placeholder={t("Get higher GitHub API rate limits")}
-                disabled={githubTokenSaving}
-                onChange={setGitHubToken}
-              />
-            </Field>
-          )}
-          <div className="row-actions dialog-actions">
-            <Button disabled={githubTokenBusy} onClick={() => setGitHubTokenVisible(false)}>
-              {t("Cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              disabled={githubTokenBusy}
-              onClick={saveGitHubToken}
-            >
-              {t("Save")}
-            </Button>
-          </div>
-        </Dialog>
-      )}
-    </div>
-  );
-}
-
-function SettingsPageHeader(props: {
-  title: string;
-  action?: ReactNode;
-  back?: string;
-  backLabel?: string;
-}) {
-  const { t } = useI18n();
-  const back = props.back ?? "settings";
-  return (
-    <PageHeader
-      title={props.title}
-      actions={props.action}
-      back={{ label: props.backLabel ?? t("Settings"), onClick: () => navigate(back) }}
-    />
-  );
-}
-
-export function CoreView() {
-  const host = useLocalDesktopHost();
-  if (host === null) {
-    return null;
-  }
-  return <CoreViewContent host={host} />;
-}
-
-function CoreViewContent({ host }: { host: DesktopHost }) {
-  const { t } = useI18n();
-  const api = useApi();
-  const serviceStatus = useStream(api.serviceStatus);
-  const [coreVersion, setCoreVersion] = useState<string | null>(null);
-  const [securitySettings, setSecuritySettings] = useState<{
-    available: boolean;
-    insecureModeEnabled: boolean;
-  } | null>(null);
-  const [savingInsecureMode, setSavingInsecureMode] = useState(false);
-  const [dataSize, setDataSize] = useState<number | "unavailable" | null>(null);
-  const [disableWarnings, setDisableWarnings] = useState(loadDisableDeprecatedWarnings);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const copyMenu = useContextMenu(
-    <MenuItem
-      icon="content_copy"
-      onSelect={() => {
-        void navigator.clipboard.writeText(coreVersion ?? "").catch(showError);
-      }}
-    >
-      {t("Copy")}
-    </MenuItem>,
-  );
-
-  const running =
-    serviceStatus.data.status?.status === ServiceStatus_Type.STARTED ||
-    serviceStatus.data.status?.status === ServiceStatus_Type.STARTING;
-
-  const loadInfo = useCallback(() => {
-    setCoreVersion(null);
-    host.core
-      .info()
-      .then((value) => setCoreVersion(value.version))
-      .catch(showError);
-  }, [host]);
-
-  useEffect(() => {
-    loadInfo();
-  }, [loadInfo]);
-
-  const refreshSecuritySettings = useCallback(
-    () => host.core.securitySettings().then(setSecuritySettings),
-    [host],
-  );
-
-  useEffect(() => {
-    refreshSecuritySettings().catch(showError);
-  }, [refreshSecuritySettings]);
-
-  const refreshSize = useCallback(() => {
-    setDataSize(null);
-    host.core
-      .workingDirectory()
-      .then((value) => setDataSize(value.size))
-      .catch(() => setDataSize("unavailable"));
-  }, [host]);
-
-  useEffect(() => {
-    refreshSize();
-  }, [refreshSize]);
-
-  const destroy = () => {
-    setBusy(true);
-    host.core
-      .destroyWorkingDirectory()
-      .then(() => {
-        setConfirming(false);
-        loadInfo();
-        refreshSize();
-      })
-      .catch(showError)
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <div className="page">
-      <SettingsPageHeader title={t("Core")} />
-      <div className="settings-stack">
-        {coreVersion === null ? (
-          <Spinner />
-        ) : (
-          <>
-            <div className={styles.settingsList}>
-              <div className="settings-row" {...copyMenu.triggerProps}>
-                <span className="settings-row-label">{t("Version")}</span>
-                <span className="nav-row-detail">{coreVersion}</span>
-                {copyMenu.element}
-              </div>
-              <div className="settings-row">
-                <span className="settings-row-label">{t("Data Size")}</span>
-                {dataSize === null ? (
-                  <Spinner />
-                ) : dataSize === "unavailable" ? (
-                  <span className={styles.fieldError}>{t("Unavailable")}</span>
-                ) : (
-                  <span className="nav-row-detail">{formatBytes(dataSize)}</span>
-                )}
-              </div>
-            </div>
-            {securitySettings?.available && (
-              <div>
-                <div className="list-section-title">{t("Security")}</div>
-                <div className={styles.settingsList}>
-                  <div className="settings-row">
-                    <div className={styles.rowText}>
-                      <span className="settings-row-label">{t("Insecure Mode")}</span>
-                      <span className="hint">
-                        {t("Allow configurations to use privileges unrelated to networking.")}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className={securitySettings.insecureModeEnabled ? "switch on" : "switch"}
-                      role="switch"
-                      aria-checked={securitySettings.insecureModeEnabled}
-                      aria-label={t("Insecure Mode")}
-                      disabled={savingInsecureMode}
-                      onClick={() => {
-                        const enabled = !securitySettings.insecureModeEnabled;
-                        setSecuritySettings({ ...securitySettings, insecureModeEnabled: enabled });
-                        setSavingInsecureMode(true);
-                        host.core
-                          .setInsecureModeEnabled(enabled)
-                          .then(refreshSecuritySettings)
-                          .catch((error) => {
-                            showError(error);
-                            return refreshSecuritySettings().catch(showError);
-                          })
-                          .finally(() => setSavingInsecureMode(false));
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-            {coreVersion.includes("-") && (
-              <div>
-                <div className="list-section-title">{t("Beta Settings")}</div>
-                <div className={styles.settingsList}>
-                  <div className="settings-row">
-                    <div className={styles.rowText}>
-                      <span className="settings-row-label">{t("Disable Deprecated Warnings")}</span>
-                      <span className="hint">
-                        {t("Do not show warnings about usages of deprecated features.")}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className={disableWarnings ? "switch on" : "switch"}
-                      role="switch"
-                      aria-checked={disableWarnings}
-                      aria-label={t("Disable Deprecated Warnings")}
-                      onClick={() => {
-                        const value = !disableWarnings;
-                        setDisableWarnings(value);
-                        saveDisableDeprecatedWarnings(value);
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-            <div>
-              <div className="list-section-title">{t("Working Directory")}</div>
-              <div className={styles.settingsList}>
-                <button
-                  type="button"
-                  className={cx("settings-row", styles.destructiveRow)}
-                  disabled={busy}
-                  onClick={() => (running ? setConfirming(true) : destroy())}
-                >
-                  <span className="settings-row-label">{t("Destroy")}</span>
-                  {busy && !confirming && <Spinner />}
-                </button>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-      {confirming && (
-        <Dialog onClose={() => (busy ? undefined : setConfirming(false))}>
-          <h3>{t("Service is Running")}</h3>
-          <p className="dialog-message">
-            {t("The service must be stopped before destroying the working directory.")}
-          </p>
-          <div className="row-actions dialog-actions">
-            <Button onClick={() => setConfirming(false)} disabled={busy}>
-              {t("Cancel")}
-            </Button>
-            <Button variant="danger" onClick={destroy} disabled={busy}>
-              {busy ? <Spinner /> : t("Stop Service and Continue")}
-            </Button>
-          </div>
-        </Dialog>
-      )}
     </div>
   );
 }
@@ -686,40 +420,102 @@ export function PreferencesView(props: {
   onThemeChange: (theme: ThemePreference) => void;
   accent: AccentPreference;
   onAccentChange: (accent: AccentPreference) => void;
+  coreVersion?: string | null;
 }) {
   const { t } = useI18n();
+  const [disableWarnings, setDisableWarnings] = useState(loadDisableDeprecatedWarnings);
+  const deprecatedSwitchId = useId();
+  const isPrereleaseCore = (props.coreVersion ?? "").includes("-");
+
   return (
-    <div className="page">
-      <SettingsPageHeader title={t("Preferences")} />
-      <div className="settings-stack">
-        <div className={styles.settingsList}>
-          <div className="settings-row">
-            <Icon name="brightness_auto" size={15} />
-            <span className="settings-row-label">{t("Appearance")}</span>
-            <ThemeSelect theme={props.theme} onChange={props.onThemeChange} />
+    <div className="space-y-6">
+      <PageHeader
+        title={t("Preferences")}
+        back={{ label: t("Settings"), onClick: () => navigate("settings") }}
+      />
+
+      <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <SunMoon className="size-4" />
+            </span>
+            <span className="truncate text-sm font-normal text-foreground">
+              {t("Appearance")}
+            </span>
           </div>
-          <div className="settings-row">
-            <Icon name="palette" size={15} />
-            <span className="settings-row-label">{t("Theme")}</span>
-            <ThemeMenu accent={props.accent} onChange={props.onAccentChange} />
-          </div>
-          <div className="settings-row">
-            <Icon name="language" size={15} />
-            <span className="settings-row-label">{t("Language")}</span>
-            <LanguageSelect />
-          </div>
+          <AppearanceSelect value={props.theme} onChange={props.onThemeChange} />
         </div>
-        <div>
-          <div className="list-section-title">Tailscale</div>
-          <div className="nav-list">
-            <NavRow
-              icon="terminal"
-              title={t("Terminal Configuration")}
-              onClick={() => navigate("settings/preferences/terminal")}
-            />
+
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <Palette className="size-4" />
+            </span>
+            <span className="truncate text-sm font-normal text-foreground">
+              {t("Theme")}
+            </span>
           </div>
+          <AccentPicker value={props.accent} onChange={props.onAccentChange} />
+        </div>
+
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+              <Globe className="size-4" />
+            </span>
+            <span className="truncate text-sm font-normal text-foreground">
+              {t("Language")}
+            </span>
+          </div>
+          <LanguageSelect />
         </div>
       </div>
+
+      <div className="space-y-2">
+        <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+          Tailscale
+        </h2>
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          <SettingsNavRow
+            icon={<Terminal className="size-4" />}
+            title={t("Terminal Configuration")}
+            onClick={() => navigate("settings/preferences/terminal")}
+          />
+        </div>
+      </div>
+
+      {isPrereleaseCore ? (
+        <div className="space-y-2">
+          <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+            {t("Beta Settings")}
+          </h2>
+          <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+            <div className="flex items-center justify-between gap-4 px-4 py-3">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <label
+                  htmlFor={deprecatedSwitchId}
+                  className="block cursor-pointer text-sm leading-5 font-normal text-foreground"
+                >
+                  {t("Disable Deprecated Warnings")}
+                </label>
+                <p className="text-xs leading-4 text-muted-foreground">
+                  {t("Do not show warnings about usages of deprecated features.")}
+                </p>
+              </div>
+              <Switch
+                id={deprecatedSwitchId}
+                checked={disableWarnings}
+                aria-label={t("Disable Deprecated Warnings")}
+                onCheckedChange={(checked) => {
+                  setDisableWarnings(checked);
+                  saveDisableDeprecatedWarnings(checked);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -727,6 +523,7 @@ export function PreferencesView(props: {
 const FONT_SIZES = [8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32];
 
 const FONT_FAMILIES = [
+  DEFAULT_TERMINAL_FONT_NAME,
   "Menlo",
   "Monaco",
   "SF Mono",
@@ -761,6 +558,7 @@ function ThemeSchemeSection(props: {
   const remembered = useRef(
     name || (isDark ? DEFAULT_DARK_THEME_NAME : DEFAULT_LIGHT_THEME_NAME),
   );
+  const customSwitchId = useId();
   const invalid = isCustom && custom.trim() !== "" && parseCustomTheme(custom) === null;
 
   const setName = (value: string) => {
@@ -771,45 +569,58 @@ function ThemeSchemeSection(props: {
   };
 
   return (
-    <div>
-      <div className="list-section-title">{isDark ? t("Dark") : t("Light")}</div>
-      <div className={styles.settingsList}>
+    <div className="space-y-2">
+      <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+        {isDark ? t("Dark") : t("Light")}
+      </h2>
+      <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
         <button
           type="button"
-          className="settings-row"
           disabled={isCustom}
           onClick={() => navigate(`settings/preferences/terminal/theme/${scheme}`)}
+          className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50 disabled:pointer-events-none disabled:opacity-50"
         >
-          <span className="settings-row-label">{t("Theme")}</span>
-          <span className="nav-row-detail">{isCustom ? t("Custom theme") : name}</span>
-          <span className="settings-row-chevron">
-            <Icon name="keyboard_arrow_right" size={14} />
+          <span className="min-w-0 flex-1 truncate text-sm leading-5 font-normal text-foreground">
+            {t("Theme")}
           </span>
+          <span className="max-w-44 truncate text-xs text-muted-foreground">
+            {isCustom ? t("Custom theme") : name}
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
         </button>
-        <div className="settings-row">
-          <span className="settings-row-label">{t("Custom theme")}</span>
-          <button
-            type="button"
-            className={isCustom ? "switch on" : "switch"}
-            role="switch"
-            aria-checked={isCustom}
+
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <label
+            htmlFor={customSwitchId}
+            className="min-w-0 flex-1 cursor-pointer truncate text-sm leading-5 font-normal text-foreground"
+          >
+            {t("Custom theme")}
+          </label>
+          <Switch
+            id={customSwitchId}
+            checked={isCustom}
             aria-label={t("Custom theme")}
-            onClick={() => setName(isCustom ? remembered.current : "")}
+            onCheckedChange={(checked) => setName(checked ? "" : remembered.current)}
           />
         </div>
-        {isCustom && (
+
+        {isCustom ? (
           <button
             type="button"
-            className="settings-row"
             onClick={() => navigate(`settings/preferences/terminal/custom/${scheme}`)}
+            className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50"
           >
-            <span className="settings-row-label">{t("Edit custom theme")}</span>
-            {invalid && <span className={styles.fieldError}>{t("Invalid theme JSON")}</span>}
-            <span className="settings-row-chevron">
-              <Icon name="keyboard_arrow_right" size={14} />
+            <span className="min-w-0 flex-1 truncate text-sm leading-5 font-normal text-foreground">
+              {t("Edit custom theme")}
             </span>
+            {invalid ? (
+              <span className="text-xs font-semibold text-destructive">
+                {t("Invalid theme JSON")}
+              </span>
+            ) : null}
+            <ChevronRight className="size-4 shrink-0 text-muted-foreground rtl:rotate-180" />
           </button>
-        )}
+        ) : null}
       </div>
     </div>
   );
@@ -817,75 +628,125 @@ function ThemeSchemeSection(props: {
 
 export function TerminalConfigurationView() {
   const { t } = useI18n();
-  const host = useDesktopHost();
-  const [config, setConfig] = useState<TerminalConfig>(loadTerminalConfig);
+  const config = useTerminalConfig();
+  const symbolBarSwitchId = useId();
 
   const update = (patch: Partial<TerminalConfig>) => {
-    const next = { ...config, ...patch };
-    setConfig(next);
-    saveTerminalConfig(next);
+    saveTerminalConfig({ ...config, ...patch });
   };
 
+  const activeFontFamily = config.fontFamily.trim() || DEFAULT_TERMINAL_FONT_NAME;
+
+  const fontFamilyOptions = useMemo(
+    () =>
+      FONT_FAMILIES.includes(activeFontFamily)
+        ? FONT_FAMILIES
+        : [activeFontFamily, ...FONT_FAMILIES],
+    [activeFontFamily],
+  );
+
+  const fontFamilyItems = useMemo(
+    () => Object.fromEntries(fontFamilyOptions.map((family) => [family, family])),
+    [fontFamilyOptions],
+  );
+
+  const fontSizeItems = useMemo(
+    () => Object.fromEntries(FONT_SIZES.map((size) => [String(size), String(size)])),
+    [],
+  );
+
   return (
-    <div className="page">
-      <SettingsPageHeader
+    <div className="space-y-6">
+      <PageHeader
         title={t("Terminal Configuration")}
-        back={host !== null ? "settings/app" : "settings/preferences"}
-        backLabel={host !== null ? t("App") : t("Preferences")}
+        back={{ label: t("Preferences"), onClick: () => navigate("settings/preferences") }}
       />
-      <div className="settings-stack">
-        <ThemeSchemeSection
-          scheme="light"
-          name={config.lightThemeName}
-          custom={config.lightThemeCustom}
-          onChange={update}
-        />
-        <ThemeSchemeSection
-          scheme="dark"
-          name={config.darkThemeName}
-          custom={config.darkThemeCustom}
-          onChange={update}
-        />
-        <div>
-          <div className="list-section-title">{t("Font")}</div>
-          <div className={styles.settingsList}>
-            <div className="settings-row">
-              <span className="settings-row-label">{t("Font family")}</span>
-              <Select
-                inline
-                options={[
-                  { value: "", label: t("Default") },
-                  ...FONT_FAMILIES.map((family) => ({ value: family, label: family })),
-                ]}
-                value={config.fontFamily}
-                onChange={(fontFamily) => update({ fontFamily })}
-              />
-            </div>
-            <div className="settings-row">
-              <span className="settings-row-label">{t("Font size")}</span>
-              <Select
-                inline
-                options={FONT_SIZES.map((size) => ({ value: size, label: String(size) }))}
-                value={config.fontSize}
-                onChange={(fontSize) => update({ fontSize })}
-              />
-            </div>
+
+      <ThemeSchemeSection
+        scheme="light"
+        name={config.lightThemeName}
+        custom={config.lightThemeCustom}
+        onChange={update}
+      />
+
+      <ThemeSchemeSection
+        scheme="dark"
+        name={config.darkThemeName}
+        custom={config.darkThemeCustom}
+        onChange={update}
+      />
+
+      <div className="space-y-2">
+        <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+          {t("Font")}
+        </h2>
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <span className="truncate text-sm leading-5 font-normal text-foreground">
+              {t("Font family")}
+            </span>
+            <Select
+              value={activeFontFamily}
+              onValueChange={(val) =>
+                update({ fontFamily: val === DEFAULT_TERMINAL_FONT_NAME ? "" : val })
+              }
+              items={fontFamilyItems}
+            >
+              <SelectTrigger aria-label={t("Font family")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {fontFamilyOptions.map((family) => (
+                  <SelectItem key={family} value={family}>
+                    {family}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <span className="truncate text-sm leading-5 font-normal text-foreground">
+              {t("Font size")}
+            </span>
+            <Select
+              value={String(config.fontSize)}
+              onValueChange={(value) => update({ fontSize: Number(value) })}
+              items={fontSizeItems}
+            >
+              <SelectTrigger aria-label={t("Font size")}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {FONT_SIZES.map((size) => (
+                  <SelectItem key={size} value={String(size)}>
+                    {String(size)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         </div>
-        <div>
-          <div className="list-section-title">{t("Symbol Bar")}</div>
-          <div className={styles.settingsList}>
-            <div className="settings-row">
-              <span className="settings-row-label">{t("Always show")}</span>
-              <button
-                type="button"
-                className={config.symbolBarAlwaysShow ? "switch on" : "switch"}
-                role="switch"
-                aria-checked={config.symbolBarAlwaysShow}
-                aria-label={t("Always show")}
-                onClick={() => update({ symbolBarAlwaysShow: !config.symbolBarAlwaysShow })}
-              />
-            </div>
+      </div>
+
+      <div className="space-y-2">
+        <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+          {t("Symbol Bar")}
+        </h2>
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <label
+              htmlFor={symbolBarSwitchId}
+              className="min-w-0 flex-1 cursor-pointer truncate text-sm leading-5 font-normal text-foreground"
+            >
+              {t("Always show")}
+            </label>
+            <Switch
+              id={symbolBarSwitchId}
+              checked={config.symbolBarAlwaysShow}
+              aria-label={t("Always show")}
+              onCheckedChange={(checked) => update({ symbolBarAlwaysShow: checked })}
+            />
           </div>
         </div>
       </div>
@@ -903,18 +764,23 @@ export function TerminalThemeEditorView(props: { scheme: Scheme }) {
   const invalid = value.trim() !== "" && parseCustomTheme(value) === null;
 
   return (
-    <div className="page">
-      <SettingsPageHeader
+    <div className="space-y-4">
+      <PageHeader
         title={t("Custom theme")}
-        back="settings/preferences/terminal"
-        backLabel={t("Terminal Configuration")}
+        back={{
+          label: t("Terminal Configuration"),
+          onClick: () => navigate("settings/preferences/terminal"),
+        }}
       />
-      <div className="settings-stack">
+
+      <div className="space-y-2">
         <textarea
-          className={cx("input", styles.themeEditor)}
+          dir="ltr"
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
+          aria-label={t("Custom theme")}
+          aria-invalid={invalid}
           placeholder={CUSTOM_THEME_PLACEHOLDER}
           value={value}
           onChange={(event) => {
@@ -925,14 +791,20 @@ export function TerminalThemeEditorView(props: { scheme: Scheme }) {
               isDark ? { ...latest, darkThemeCustom: next } : { ...latest, lightThemeCustom: next },
             );
           }}
+          className={cn(
+            "min-h-64 w-full rounded-3xl border border-transparent bg-input/50 p-4 font-mono text-sm leading-5 text-foreground transition-[color,box-shadow,border-color] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 aria-invalid:border-destructive aria-invalid:ring-[3px] aria-invalid:ring-destructive/20 coarse:text-base dark:bg-input/80",
+          )}
         />
-        {invalid && <span className={styles.fieldError}>{t("Invalid theme JSON")}</span>}
-        <p className={styles.themeEditorNote}>
+        {invalid ? (
+          <p className="px-1 text-xs leading-4 text-destructive">{t("Invalid theme JSON")}</p>
+        ) : null}
+        <p className="px-1 text-xs leading-4 text-muted-foreground">
           {t("Colors use the xterm.js theme format.")}{" "}
           <a
             href="https://xtermjs.org/docs/api/terminal/interfaces/itheme/"
             target="_blank"
             rel="noreferrer"
+            className="text-primary underline underline-offset-3"
           >
             {t("Learn more")}
           </a>
@@ -946,15 +818,19 @@ function ThemePreview({ theme }: { theme: TerminalThemeEntry["theme"] }) {
   const fg = theme.foreground;
   const color = (value?: string) => value ?? fg;
   return (
-    <span className={styles.themePreview} style={{ background: theme.background, color: fg }}>
-      <span className={styles.themePreviewLine}>
+    <span
+      dir="ltr"
+      className="flex shrink-0 flex-col justify-center rounded-xl border border-border/70 px-2.5 py-1.5 font-mono text-[10px] leading-[1.35] select-none"
+      style={{ background: theme.background, color: fg }}
+    >
+      <span className="whitespace-nowrap">
         <span style={{ color: color(theme.green) }}>➜</span>{" "}
         <span style={{ color: color(theme.cyan) }}>~/project</span>{" "}
         <span style={{ color: color(theme.blue) }}>git:(</span>
         <span style={{ color: color(theme.red) }}>main</span>
         <span style={{ color: color(theme.blue) }}>)</span>
       </span>
-      <span className={styles.themePreviewLine}>
+      <span className="whitespace-nowrap">
         <span style={{ color: color(theme.yellow) }}>$</span>{" "}
         <span>npm</span> <span style={{ color: color(theme.magenta) }}>run</span>{" "}
         <span style={{ color: color(theme.green) }}>build</span>
@@ -965,22 +841,30 @@ function ThemePreview({ theme }: { theme: TerminalThemeEntry["theme"] }) {
 
 export function TerminalThemePickerView(props: { scheme: Scheme }) {
   const { t } = useI18n();
-  const current =
-    props.scheme === "dark"
-      ? loadTerminalConfig().darkThemeName
-      : loadTerminalConfig().lightThemeName;
+  const config = useTerminalConfig();
+  const current = props.scheme === "dark" ? config.darkThemeName : config.lightThemeName;
   const [query, setQuery] = useState("");
   const [themes, setThemes] = useState<TerminalThemeEntry[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    void import("../lib/terminalThemes").then((module) => {
-      if (active) {
-        setThemes(
-          module.TERMINAL_THEMES.filter((entry) => entry.isDark === (props.scheme === "dark")),
-        );
-      }
-    });
+    setThemes(null);
+    setLoadError(null);
+    void import("@/lib/terminalThemes")
+      .then((module) => {
+        if (active) {
+          setThemes(
+            module.TERMINAL_THEMES.filter((entry) => entry.isDark === (props.scheme === "dark")),
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setThemes([]);
+          setLoadError(error instanceof Error ? error.message : String(error));
+        }
+      });
     return () => {
       active = false;
     };
@@ -1007,43 +891,58 @@ export function TerminalThemePickerView(props: { scheme: Scheme }) {
   };
 
   return (
-    <div className="page">
-      <SettingsPageHeader
+    <div className="space-y-4">
+      <PageHeader
         title={props.scheme === "dark" ? t("Dark") : t("Light")}
-        back="settings/preferences/terminal"
-        backLabel={t("Terminal Configuration")}
+        back={{
+          label: t("Terminal Configuration"),
+          onClick: () => navigate("settings/preferences/terminal"),
+        }}
       />
-      <div className="settings-stack">
-        <div className="search-input">
-          <Icon name="search" size={14} />
-          <input
-            className="input"
-            placeholder={t("Search themes")}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
+
+      <SearchInput value={query} onChange={setQuery} placeholder={t("Search themes")} />
+
+      {loadError !== null ? (
+        <Alert variant="destructive">
+          <AlertTriangle className="size-4" />
+          <AlertDescription className="break-words text-destructive">{loadError}</AlertDescription>
+        </Alert>
+      ) : themes === null ? (
+        <div className="rounded-3xl border border-border bg-card">
+          <EmptyState icon={<Loader2 className="size-5 animate-spin" />}>
+            {t("Loading...")}
+          </EmptyState>
         </div>
-        {themes === null ? (
-          <div className={styles.themePickerLoading}>
-            <Spinner />
-          </div>
-        ) : (
-          <div className={styles.settingsList}>
-            {filtered.map((entry) => (
+      ) : filtered.length === 0 ? (
+        <div className="rounded-3xl border border-border bg-card">
+          <EmptyState icon={Search} title={t("No data")} />
+        </div>
+      ) : (
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          {filtered.map((entry) => {
+            const selected = entry.name === current;
+            return (
               <button
-                type="button"
                 key={entry.name}
-                className={cx("settings-row", styles.themePickerRow)}
+                type="button"
                 onClick={() => select(entry.name)}
+                className="flex w-full items-center gap-3 px-4 py-2.5 text-start transition-colors outline-none hover:bg-muted/50 focus-visible:bg-muted/50"
               >
                 <ThemePreview theme={entry.theme} />
-                <span className="settings-row-label">{entry.name}</span>
-                {entry.name === current && <Icon name="check" size={16} />}
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-sm text-foreground",
+                    selected ? "font-semibold" : "font-normal",
+                  )}
+                >
+                  {entry.name}
+                </span>
+                {selected ? <Check className="size-4 shrink-0 text-primary" /> : null}
               </button>
-            ))}
-          </div>
-        )}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -1053,9 +952,9 @@ export function ServersView(props: {
   onServersChange: (state: ServersState) => void;
 }) {
   const { t } = useI18n();
-  const host = useDesktopHost();
-  const { servers } = props.serversState;
+  const { servers, activeId } = props.serversState;
   const [editing, setEditing] = useState<Server | "new" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Server | null>(null);
 
   const saveServer = (server: Server) => {
     props.onServersChange(upsertServer(props.serversState, server));
@@ -1068,53 +967,154 @@ export function ServersView(props: {
   };
 
   return (
-    <div className="page">
-      <SettingsPageHeader
-        title={host !== null ? t("Remote Control") : t("Servers")}
-        action={
-          <IconButton
-            aria-label={t("New Server")}
-            title={t("New Server")}
-            onClick={() => setEditing("new")}
-          >
-            <Icon name="add" size={18} />
-          </IconButton>
+    <div className="space-y-6">
+      <PageHeader
+        title={t("Servers")}
+        back={{ label: t("Settings"), onClick: () => navigate("settings") }}
+        actions={
+          <Button type="button" onClick={() => setEditing("new")}>
+            <Plus className="size-4" />
+            <span>{t("Add")}</span>
+          </Button>
         }
       />
-      <div>
-        {host !== null && <div className="list-section-title">{t("Servers")}</div>}
-        <div className="nav-list">
-          {servers.length === 0 ? (
-            <div className={styles.emptyRow}>{t("No servers")}</div>
-          ) : (
-            servers.map((server) => (
-              <button
-                type="button"
-                className={styles.serverItem}
-                key={server.id}
-                onClick={() => setEditing(server)}
-              >
-                <span className={styles.serverItemText}>
-                  <span className="server-row-name">{serverDisplayName(server)}</span>
-                  <span className="server-row-url">{server.url}</span>
-                </span>
-                <span className="settings-row-chevron">
-                  <Icon name="keyboard_arrow_right" size={14} />
-                </span>
-              </button>
-            ))
-          )}
+
+      {servers.length === 0 ? (
+        <div className="rounded-3xl border border-border bg-card">
+          <EmptyState icon={ServerIcon} title={t("No servers")} />
         </div>
-      </div>
-      {editing !== null && (
+      ) : (
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          {servers.map((server) => {
+            const isActive = server.id === activeId;
+            const displayName = serverDisplayName(server);
+            return (
+              <div
+                key={server.id}
+                className="flex items-center gap-2 pe-2 transition-colors hover:bg-muted/40"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isActive) {
+                      props.onServersChange({ ...props.serversState, activeId: server.id });
+                    }
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start outline-none focus-visible:bg-muted/50"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-2 shrink-0 rounded-full",
+                      isActive ? "bg-status-good" : "bg-muted-foreground/30",
+                    )}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold text-foreground" dir="auto">
+                        {displayName}
+                      </span>
+                      {isActive ? (
+                        <Badge variant="secondary">{t("Active")}</Badge>
+                      ) : null}
+                    </div>
+                    <div
+                      className="tabular-mono truncate text-xs text-muted-foreground"
+                      dir="ltr"
+                    >
+                      {server.url}
+                    </div>
+                  </div>
+                </button>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t("Edit Server")}
+                    title={t("Edit Server")}
+                    onClick={() => setEditing(server)}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Pencil className="size-3.5" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    aria-label={t("Delete")}
+                    title={t("Delete")}
+                    onClick={() => setConfirmDelete(server)}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 className="size-3.5" />
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {editing !== null ? (
         <ServerDialog
+          key={editing === "new" ? "new" : editing.id}
           server={editing === "new" ? null : editing}
           canDelete={editing !== "new" && servers.length > 0}
           onSave={saveServer}
-          onDelete={deleteServer}
+          onDelete={(id) => {
+            const target =
+              servers.find((server) => server.id === id) ?? (editing === "new" ? null : editing);
+            setEditing(null);
+            if (target) {
+              setConfirmDelete(target);
+            }
+          }}
           onClose={() => setEditing(null)}
         />
-      )}
+      ) : null}
+
+      <AlertDialog
+        open={confirmDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmDelete(null);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmDelete ? (
+                <span className="inline-flex flex-wrap items-baseline gap-1.5">
+                  <span className="font-semibold text-foreground" dir="auto">
+                    {serverDisplayName(confirmDelete)}
+                  </span>
+                  <span className="tabular-mono text-xs" dir="ltr">
+                    ({confirmDelete.url})
+                  </span>
+                </span>
+              ) : null}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                if (confirmDelete) {
+                  deleteServer(confirmDelete.id);
+                  setConfirmDelete(null);
+                }
+              }}
+            >
+              {t("Delete")}
+            </AlertDialogAction>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -1127,6 +1127,12 @@ export function ServerDialog(props: {
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  const { isMobile } = useViewport();
+  const formId = useId();
+  const nameId = useId();
+  const urlId = useId();
+  const secretId = useId();
+
   const [name, setName] = useState(props.server?.name ?? "");
   const [url, setUrl] = useState(props.server?.url ?? "");
   const [secret, setSecret] = useState(props.server?.secret ?? "");
@@ -1134,62 +1140,127 @@ export function ServerDialog(props: {
 
   const normalizedUrl = normalizeServerUrl(url);
   const valid = normalizedUrl !== "";
+  const urlInvalid = url.trim() !== "" && !valid;
+  const title = props.server ? t("Edit Server") : t("New Server");
 
-  return (
-    <Dialog onClose={props.onClose}>
-      <h3>{props.server ? t("Edit Server") : t("New Server")}</h3>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!valid) {
-            return;
+  const formContent = (
+    <form
+      id={formId}
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid) {
+          return;
+        }
+        props.onSave({
+          id: props.server?.id ?? createServerId(),
+          name: name.trim(),
+          url: normalizedUrl,
+          secret,
+        });
+      }}
+    >
+      <div className="space-y-1.5">
+        <Label htmlFor={nameId}>{t("Name")}</Label>
+        <Input
+          id={nameId}
+          value={name}
+          placeholder={t("Optional")}
+          onChange={(event) => setName(event.target.value)}
+        />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={urlId}>{t("URL")}</Label>
+        <Input
+          id={urlId}
+          dir="ltr"
+          value={url}
+          placeholder={t("Required")}
+          aria-invalid={urlInvalid || undefined}
+          onChange={(event) => setUrl(event.target.value)}
+          className="font-mono"
+        />
+        {urlInvalid ? (
+          <p className="px-1 text-xs leading-4 text-destructive">
+            {t("Enter a valid http:// or https:// URL")}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={secretId}>{t("Secret")}</Label>
+        <SecretInput
+          id={secretId}
+          value={secret}
+          placeholder={t("Optional")}
+          onChange={setSecret}
+        />
+      </div>
+
+      <ReachabilityIndicator reachability={reachability} url={url} />
+    </form>
+  );
+
+  const actions = (
+    <>
+      <Button type="submit" form={formId} disabled={!valid}>
+        {t("Save")}
+      </Button>
+      {props.server && props.canDelete ? (
+        <Button
+          type="button"
+          variant="destructive"
+          onClick={() => props.onDelete(props.server!.id)}
+        >
+          {t("Delete")}
+        </Button>
+      ) : null}
+      <Button type="button" variant="outline" onClick={props.onClose}>
+        {t("Cancel")}
+      </Button>
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <Drawer
+        open
+        onOpenChange={(open) => {
+          if (!open) {
+            props.onClose();
           }
-          props.onSave({
-            id: props.server?.id ?? createServerId(),
-            name: name.trim(),
-            url: normalizedUrl,
-            secret,
-          });
         }}
       >
-        <Field label={t("Name")}>
-          <input
-            className="input"
-            value={name}
-            placeholder={t("Optional")}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </Field>
-        <Field label={t("URL")}>
-          <input
-            className="input"
-            value={url}
-            placeholder={t("Required")}
-            onChange={(event) => setUrl(event.target.value)}
-          />
-        </Field>
-        <Field label={t("Secret")}>
-          <SecretInput value={secret} placeholder={t("Optional")} onChange={setSecret} />
-        </Field>
-        <ReachabilityIndicator reachability={reachability} url={url} />
-        <div className="row-actions dialog-actions">
-          {props.server && props.canDelete && (
-            <Button
-              variant="danger"
-              style={{ marginInlineEnd: "auto" }}
-              onClick={() => props.onDelete(props.server!.id)}
-            >
-              {t("Delete")}
-            </Button>
-          )}
-          <Button onClick={props.onClose}>
-            {t("Cancel")}
-          </Button>
-          <Button variant="primary" type="submit" disabled={!valid}>
-            {t("Save")}
-          </Button>
-        </div>
-      </form>
+        <DrawerContent>
+          <DrawerHeader className="border-b border-border/60">
+            <DrawerTitle>{title}</DrawerTitle>
+            <DrawerDescription className="sr-only">{title}</DrawerDescription>
+          </DrawerHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{formContent}</div>
+          <DrawerFooter>{actions}</DrawerFooter>
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) {
+          props.onClose();
+        }
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription className="sr-only">{title}</DialogDescription>
+        </DialogHeader>
+        {formContent}
+        <DialogFooter>{actions}</DialogFooter>
+      </DialogContent>
     </Dialog>
   );
 }

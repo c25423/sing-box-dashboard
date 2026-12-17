@@ -5,6 +5,7 @@ export type StreamPhase = "connecting" | "active" | "error";
 
 export interface StreamSnapshot<T> {
   phase: StreamPhase;
+  reconnecting: boolean;
   error?: string;
   errorCode?: Code;
   data: T;
@@ -13,6 +14,8 @@ export interface StreamSnapshot<T> {
 export interface StreamContext<T> {
   signal: AbortSignal;
   update(updater: (data: T) => T): void;
+  /** Updates data without transitioning the stream to active or resetting retry backoff. */
+  patch(updater: (data: T) => T): void;
 }
 
 export function describeError(error: unknown): { message: string; code?: Code } {
@@ -47,7 +50,7 @@ export class StreamStore<T> {
     private runStream: (context: StreamContext<T>) => Promise<void>,
     private resetOnReconnect = false,
   ) {
-    this.snapshot = { phase: "connecting", data: createInitial() };
+    this.snapshot = { phase: "connecting", reconnecting: false, data: createInitial() };
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -66,6 +69,9 @@ export class StreamStore<T> {
   getSnapshot = (): StreamSnapshot<T> => this.snapshot;
 
   retryNow = (): void => {
+    if (this.listeners.size === 0 || this.snapshot.phase === "active") {
+      return;
+    }
     this.skipBackoff = true;
     this.wakeBackoff?.();
   };
@@ -75,7 +81,7 @@ export class StreamStore<T> {
       return;
     }
     this.stop();
-    this.start();
+    this.start(true);
   };
 
   private setSnapshot(next: StreamSnapshot<T>) {
@@ -90,37 +96,64 @@ export class StreamStore<T> {
     }
   }
 
-  private start() {
+  private start(reconnecting = false) {
     const controller = new AbortController();
     this.controller = controller;
     this.skipBackoff = false;
-    void this.loop(controller.signal);
+    void this.loop(controller.signal, reconnecting);
   }
 
   private stop() {
     this.controller?.abort();
     this.controller = null;
+    this.wakeBackoff = null;
     if (this.flushHandle !== null) {
       clearTimeout(this.flushHandle);
       this.flushHandle = null;
     }
+    if (this.snapshot.reconnecting) {
+      this.snapshot = { ...this.snapshot, reconnecting: false };
+    }
   }
 
-  private async loop(signal: AbortSignal) {
+  private async loop(signal: AbortSignal, initialReconnecting: boolean) {
     let attempt = 0;
+    let manualReconnect = initialReconnecting;
     while (!signal.aborted) {
       const data = this.resetOnReconnect ? this.createInitial() : this.snapshot.data;
-      if (this.snapshot.phase !== "error") {
-        this.setSnapshot({ phase: "connecting", data });
-      } else if (this.resetOnReconnect) {
-        this.setSnapshot({ ...this.snapshot, data });
+      if (this.snapshot.phase === "error") {
+        this.setSnapshot({ ...this.snapshot, reconnecting: true, data });
+      } else {
+        this.setSnapshot({ phase: "connecting", reconnecting: manualReconnect, data });
       }
+      manualReconnect = false;
       try {
         await this.runStream({
           signal,
           update: (updater) => {
+            if (signal.aborted) {
+              return;
+            }
             attempt = 0;
-            this.setSnapshot({ phase: "active", data: updater(this.snapshot.data) });
+            this.skipBackoff = false;
+            this.setSnapshot({
+              phase: "active",
+              reconnecting: false,
+              data: updater(this.snapshot.data),
+            });
+          },
+          patch: (updater) => {
+            if (signal.aborted) {
+              return;
+            }
+            const next = updater(this.snapshot.data);
+            if (next === this.snapshot.data) {
+              return;
+            }
+            this.setSnapshot({
+              ...this.snapshot,
+              data: next,
+            });
           },
         });
       } catch (error) {
@@ -131,6 +164,7 @@ export class StreamStore<T> {
         this.setSnapshot({
           ...this.snapshot,
           phase: "error",
+          reconnecting: false,
           error: described.message,
           errorCode: described.code,
         });
@@ -138,8 +172,17 @@ export class StreamStore<T> {
           return;
         }
       }
+      if (signal.aborted) {
+        return;
+      }
+      if (this.snapshot.reconnecting) {
+        this.setSnapshot({ ...this.snapshot, reconnecting: false });
+      }
       attempt += 1;
       await this.backoff(Math.min(1000 * attempt, 5000), signal);
+      if (signal.aborted) {
+        return;
+      }
       if (this.skipBackoff) {
         this.skipBackoff = false;
         attempt = 0;

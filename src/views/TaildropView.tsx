@@ -1,50 +1,101 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  Download,
+  File,
+  Loader2,
+  MoreHorizontal,
+  Share2,
+  Trash2,
+  X,
+} from "lucide-react";
 
-import type { DaemonApi } from "../api/daemon";
-import { formatBytes, formatRelativeTime } from "../api/format";
-import { isTerminalCode, StreamStore, useStream } from "../api/stream";
-import { navigate, useApi, useNow } from "../app/context";
+import type { DaemonApi } from "@/api/daemon";
+import { formatBytes, formatRelativeTime } from "@/api/format";
+import { isTerminalCode, StreamStore, useStream } from "@/api/stream";
+import { navigate, useApi, useNow } from "@/app/context";
+import { showError } from "@/app/errorStore";
+import { useStreamOutage } from "@/app/hooks";
+import { useI18n } from "@/app/i18n";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { EmptyState } from "@/components/shared/EmptyState";
+import { StreamErrorBanner } from "@/components/shared/StreamBanner";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
-  useDesktopHost,
-  useLocalDesktopHost,
-  type DesktopHost,
-  type DesktopTaildropDownloadAction,
-  type DesktopTaildropFile,
-} from "../app/desktop";
-import { showError } from "../app/errorStore";
-import { useI18n } from "../app/i18n";
-import { Icon } from "../components/Icon";
-import { PageHeader } from "../components/PageHeader";
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
-  Badge,
-  Button,
-  Dialog,
-  EmptyState,
-  IconButton,
-  MenuItem,
-  OthersMenu,
-  Spinner,
-  StateDot,
-} from "../components/ui";
-import {
-  ServiceStatus_Type,
-  type TaildropFile,
-  type TaildropReceivingFile,
-  type TailscalePeer,
-} from "../gen/daemon/started_service_pb";
-import { canShareFiles, shareError, shareFile } from "../lib/sharing";
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type {
+  TaildropFile,
+  TaildropReceivingFile,
+  TailscalePeer,
+} from "@/gen/daemon/started_service_pb";
+import { canShare, canShareFiles, shareError, shareFile } from "@/lib/sharing";
 import {
   dismissTaildropSend,
-  startDesktopTaildropSend,
   startTaildropSend,
   useTaildropSendFailures,
   useTaildropSendSessions,
-} from "../lib/taildropSend";
-import { allPeers, peerDisplayName } from "../lib/tailscaleSSH";
-import styles from "./TaildropView.module.css";
+  type TaildropSendSessionState,
+} from "@/lib/taildropSend";
+import { peerDisplayName } from "@/lib/tailscale";
+import { ToolListSurface, ToolSection } from "./ToolsView";
 
-const OBJECT_URL_LIFETIME = 60_000;
-const BLOB_FLUSH_THRESHOLD = 8 * 1024 * 1024;
+function combineAbortSignals(...signals: (AbortSignal | undefined)[]): {
+  signal: AbortSignal;
+  dispose: () => void;
+} {
+  const active = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function") {
+    return { signal: AbortSignal.any(active), dispose: () => {} };
+  }
+  const fallback = new AbortController();
+  const cleanups: (() => void)[] = [];
+  const dispose = () => {
+    for (const cleanup of cleanups) {
+      cleanup();
+    }
+    cleanups.length = 0;
+  };
+  for (const signal of active) {
+    if (signal.aborted) {
+      dispose();
+      fallback.abort(signal.reason);
+      return { signal: fallback.signal, dispose: () => {} };
+    }
+    const onAbort = () => {
+      dispose();
+      fallback.abort(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    cleanups.push(() => signal.removeEventListener("abort", onAbort));
+  }
+  return { signal: fallback.signal, dispose };
+}
+
+function isStandalonePwa(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  return (
+    window.matchMedia?.("(display-mode: standalone)").matches === true ||
+    (navigator as { standalone?: boolean }).standalone === true
+  );
+}
 
 const MEDIA_TYPES: Record<string, string> = {
   png: "image/png",
@@ -82,12 +133,38 @@ export function TaildropNavBadge() {
     0,
   );
   if (failed.length > 0) {
-    return <Badge tone="danger">!</Badge>;
+    return (
+      <Badge variant="destructive" className="h-5 min-w-5 px-1.5 text-[11px] tabular-mono">
+        !
+      </Badge>
+    );
   }
   if (count === 0) {
     return null;
   }
-  return <Badge tone="accent">{count}</Badge>;
+  return (
+    <Badge variant="default" className="h-5 min-w-5 px-1.5 text-[11px] tabular-mono">
+      {count}
+    </Badge>
+  );
+}
+
+export function TaildropNavDot() {
+  const api = useApi();
+  const tailscale = useStream(api.tailscale);
+  const failed = useTaildropSendFailures(api);
+  const hasFailed = failed.length > 0;
+  const unread = tailscale.data.endpoints.reduce(
+    (total, endpoint) => total + endpoint.unreadFileCount,
+    0,
+  );
+  if (hasFailed) {
+    return <span aria-hidden="true" className="block size-2 rounded-full bg-destructive" />;
+  }
+  if (unread > 0) {
+    return <span aria-hidden="true" className="block size-2 rounded-full bg-primary" />;
+  }
+  return null;
 }
 
 interface TaildropInboxData {
@@ -95,6 +172,9 @@ interface TaildropInboxData {
   receiving: TaildropReceivingFile[];
   loaded: boolean;
 }
+
+const OBJECT_URL_LIFETIME = 60_000;
+const BLOB_FLUSH_THRESHOLD = 8 * 1024 * 1024;
 
 export function TaildropView(props: { tag: string }) {
   const api = useApi();
@@ -122,15 +202,27 @@ export function TaildropView(props: { tag: string }) {
   const inbox = useStream(store);
   const sending = useTaildropSendSessions(api, props.tag);
   const endpointPath = `tools/tailscale/${encodeURIComponent(props.tag)}`;
-  const entered = useRef(false);
+  const markedScopeRef = useRef<{ api: DaemonApi; tag: string } | null>(null);
   const empty =
     sending.length === 0 && inbox.data.files.length === 0 && inbox.data.receiving.length === 0;
 
+  // Scope per-(api, tag) download cancellations to an AbortController cleaned up on server/endpoint switch.
+  const [scopeAbort, setScopeAbort] = useState(() => new AbortController());
   useEffect(() => {
-    if (entered.current || !inbox.data.loaded || empty) {
+    const controller = new AbortController();
+    setScopeAbort(controller);
+    return () => controller.abort();
+  }, [api, props.tag]);
+
+  useEffect(() => {
+    if (
+      !inbox.data.loaded ||
+      empty ||
+      (markedScopeRef.current?.api === api && markedScopeRef.current.tag === props.tag)
+    ) {
       return;
     }
-    entered.current = true;
+    markedScopeRef.current = { api, tag: props.tag };
     void api.client.markTaildropInboxRead({ endpointTag: props.tag }).catch(showError);
   }, [api, props.tag, inbox.data.loaded, empty]);
 
@@ -141,6 +233,7 @@ export function TaildropView(props: { tag: string }) {
     navigate(endpointPath);
   }, [inbox.data.loaded, empty, endpointPath]);
 
+  const outage = useStreamOutage(inbox, isTerminalCode(inbox.errorCode));
   const terminalError =
     inbox.phase === "error" && isTerminalCode(inbox.errorCode) ? (inbox.error ?? "") : null;
   useEffect(() => {
@@ -151,14 +244,7 @@ export function TaildropView(props: { tag: string }) {
     navigate(endpointPath);
   }, [terminalError, endpointPath]);
 
-  useEffect(() => {
-    for (const session of sending) {
-      if (session.error !== "") {
-        showError(session.error);
-        dismissTaildropSend(session.id);
-      }
-    }
-  }, [sending]);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
 
   const deleteAll = () => {
     for (const file of inbox.data.files) {
@@ -166,59 +252,60 @@ export function TaildropView(props: { tag: string }) {
         .deleteTaildropFile({ endpointTag: props.tag, name: file.name })
         .catch(showError);
     }
+    setConfirmDeleteAll(false);
   };
 
-  const header = (
-    <PageHeader
-      title="Taildrop"
-      back={{ label: "Tailscale", onClick: () => navigate(endpointPath) }}
-      actions={
-        inbox.data.files.length > 0 ? (
-          <OthersMenu>
-            <MenuItem danger icon="delete" onSelect={deleteAll}>
-              {t("Delete All")}
-            </MenuItem>
-          </OthersMenu>
-        ) : undefined
-      }
-    />
-  );
-
   return (
-    <div className="page">
-      {header}
-      {!inbox.data.loaded && (
-        <EmptyState>
-          <Spinner />
+    <div className="flex w-full flex-col gap-6">
+      <PageHeader
+        title="Taildrop"
+        back={{ label: "Tailscale", onClick: () => navigate(endpointPath) }}
+        actions={
+          inbox.data.files.length > 0 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button type="button" variant="outline" size="icon" aria-label={t("Others")} />
+                }
+              >
+                <MoreHorizontal className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setConfirmDeleteAll(true)}
+                >
+                  <Trash2 className="size-4" />
+                  {t("Delete All")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : undefined
+        }
+      />
+
+      <StreamErrorBanner error={outage} />
+
+      {!inbox.data.loaded && sending.length === 0 && outage === null && (
+        <EmptyState icon={<Loader2 className="size-5 animate-spin" />}>
+          {t("Loading...")}
         </EmptyState>
       )}
-      <div className="settings-stack">
+
+      <div className="flex flex-col gap-6">
         {sending.length > 0 && (
-          <div>
-            <div className="list-section-title">{t("Send")}</div>
-            <div className={styles.fileList}>
+          <ToolSection title={t("Send")}>
+            <div className="flex flex-col gap-3">
               {sending.map((session) => (
-                <Fragment key={session.id}>
-                  {session.files.map((file, index) => (
-                    <TransferRow
-                      key={`${session.id}:${index}`}
-                      name={file.name}
-                      peer={t("To {name}", { name: session.peerName })}
-                      transferred={file.completed ? file.size : file.sentBytes}
-                      size={file.size}
-                      finished={session.finished}
-                      onCancel={() => dismissTaildropSend(session.id)}
-                    />
-                  ))}
-                </Fragment>
+                <SendSessionSurface key={session.id} session={session} />
               ))}
             </div>
-          </div>
+          </ToolSection>
         )}
+
         {inbox.data.receiving.length > 0 && (
-          <div>
-            <div className="list-section-title">{t("Receive")}</div>
-            <div className={styles.fileList}>
+          <ToolSection title={t("Receive")}>
+            <ToolListSurface>
               {inbox.data.receiving.map((file) => (
                 <TransferRow
                   key={`${file.senderID}:${file.name}`}
@@ -237,69 +324,200 @@ export function TaildropView(props: { tag: string }) {
                   }}
                 />
               ))}
-            </div>
-          </div>
+            </ToolListSurface>
+          </ToolSection>
         )}
+
         {inbox.data.files.length > 0 && (
-          <div>
-            <div className="list-section-title">{t("Files")}</div>
-            <div className={styles.fileList}>
+          <ToolSection title={t("Files")}>
+            <ToolListSurface>
               {inbox.data.files.map((file) => (
-                <InboxRow key={file.name} endpointTag={props.tag} file={file} now={now} />
+                <InboxRow
+                  key={`${props.tag}:${file.name}`}
+                  endpointTag={props.tag}
+                  file={file}
+                  now={now}
+                  scopeSignal={scopeAbort.signal}
+                />
               ))}
-            </div>
-          </div>
+            </ToolListSurface>
+          </ToolSection>
         )}
       </div>
+
+      <AlertDialog open={confirmDeleteAll} onOpenChange={setConfirmDeleteAll}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete All")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("{count} files", { count: inbox.data.files.length })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction variant="destructive" onClick={deleteAll}>
+              {t("Delete")}
+            </AlertDialogAction>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
 
-function ProgressBar(props: { value: number }) {
+function SendSessionSurface({ session }: { session: TaildropSendSessionState }) {
+  const { t } = useI18n();
+  const isBatch = session.files.length > 1;
+  const hasError = session.error !== "";
+  const sessionDone = session.finished || hasError;
+  const peerLabel = t("To {name}", { name: session.peerName });
+
   return (
-    <div className={styles.progressTrack}>
+    <ToolListSurface>
+      {isBatch && (
+        <div className="flex items-center justify-between gap-3 px-4 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-semibold text-foreground">{peerLabel}</div>
+            <div className="text-xs text-muted-foreground">
+              {t("{count} files", { count: session.files.length })}
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className={
+              !sessionDone
+                ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
+                : undefined
+            }
+            onClick={() => dismissTaildropSend(session.id)}
+          >
+            {sessionDone ? t("Dismiss") : t("Cancel all")}
+          </Button>
+        </div>
+      )}
+      {session.files.map((file, index) => {
+        const rowFinished = file.completed || session.finished;
+        return (
+          <TransferRow
+            key={`${session.id}:${index}`}
+            name={file.name}
+            peer={isBatch ? "" : peerLabel}
+            transferred={file.completed ? file.size : file.sentBytes}
+            size={file.size}
+            finished={rowFinished}
+            onCancel={
+              isBatch || hasError || (file.completed && !session.finished)
+                ? undefined
+                : () => dismissTaildropSend(session.id)
+            }
+          />
+        );
+      })}
+      {hasError && (
+        <div className="p-3">
+          <Alert variant="destructive">
+            <AlertTriangle className="size-4" />
+            <AlertDescription className="flex flex-col gap-2 text-destructive">
+              <div className="min-w-0 break-words">
+                <span className="font-semibold">{peerLabel}</span>
+                {": "}
+                {session.error}
+              </div>
+              {!isBatch && (
+                <div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    className="text-foreground"
+                    onClick={() => dismissTaildropSend(session.id)}
+                  >
+                    {t("Dismiss")}
+                  </Button>
+                </div>
+              )}
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
+    </ToolListSurface>
+  );
+}
+
+function ProgressBar({ value }: { value: number }) {
+  const percent = Math.round(Math.min(1, Math.max(0, value)) * 100);
+  return (
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
       <div
-        className={styles.progressFill}
-        style={{ width: `${Math.round(Math.min(1, Math.max(0, props.value)) * 100)}%` }}
+        className="h-full rounded-full bg-primary transition-[width] duration-150"
+        style={{ width: `${percent}%` }}
       />
     </div>
   );
 }
 
-function TransferRow(props: {
+function TransferRow({
+  name,
+  peer,
+  transferred,
+  size,
+  finished = false,
+  onCancel,
+}: {
   name: string;
   peer: string;
   transferred: number;
   size: number;
   finished?: boolean;
-  onCancel: () => void;
+  onCancel?: () => void;
 }) {
   const { t } = useI18n();
-  const finished = props.finished === true;
   const sizeText =
-    props.size < 0
-      ? formatBytes(props.transferred)
-      : finished && props.transferred >= props.size
-        ? formatBytes(props.size)
-        : `${formatBytes(props.transferred)} / ${formatBytes(props.size)}`;
-  const meta = [sizeText, props.peer].filter((part) => part !== "");
+    size < 0
+      ? formatBytes(transferred)
+      : finished && transferred >= size
+        ? formatBytes(size)
+        : `${formatBytes(transferred)} / ${formatBytes(size)}`;
+
   return (
-    <div className={styles.transferItem}>
-      <div className={styles.transferHead}>
-        <div className={styles.transferMain}>
-          <span className={styles.fileName}>{props.name}</span>
-          <span className={styles.fileMeta}>{meta.join(" · ")}</span>
+    <div className="flex flex-col gap-2.5 px-4 py-3">
+      <div className="flex items-center gap-3">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+          <File className="size-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold text-foreground">{name}</div>
+          <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <span dir="ltr" className="tabular-mono">
+              {sizeText}
+            </span>
+            {peer !== "" && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{peer}</span>
+              </>
+            )}
+          </div>
         </div>
-        <IconButton
-          className={styles.fileAction}
-          danger={!finished}
-          title={finished ? t("Close") : t("Cancel")}
-          onClick={props.onCancel}
-        >
-          <Icon name="close" />
-        </IconButton>
+        {onCancel && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className={
+              !finished ? "text-destructive hover:bg-destructive/10 hover:text-destructive" : undefined
+            }
+            title={finished ? t("Dismiss") : t("Cancel")}
+            aria-label={finished ? t("Dismiss") : t("Cancel")}
+            onClick={onCancel}
+          >
+            <X className="size-4" />
+          </Button>
+        )}
       </div>
-      {!finished && props.size > 0 && <ProgressBar value={props.transferred / props.size} />}
+      {!finished && size > 0 && <ProgressBar value={transferred / size} />}
     </div>
   );
 }
@@ -359,180 +577,219 @@ function saveInBrowser(name: string, content: Blob) {
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = name;
+  document.body.append(anchor);
   anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-function openInBrowser(content: Blob) {
-  const url = URL.createObjectURL(content);
-  window.open(url, "_blank", "noreferrer");
+  anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME);
 }
 
-let downloadSequence = 0;
+function openInBrowser(name: string, content: Blob, popup: Window | null) {
+  // Standalone iOS PWAs cannot read PWA-scoped blob: URLs from _blank WebViews and async popups are blocked.
+  if (isStandalonePwa() || popup === null || popup.closed) {
+    saveInBrowser(name, content);
+    return;
+  }
+  const url = URL.createObjectURL(content);
+  try {
+    popup.location.href = url;
+  } catch {
+    URL.revokeObjectURL(url);
+    saveInBrowser(name, content);
+    return;
+  }
+  setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_LIFETIME);
+}
 
-function InboxRow(props: { endpointTag: string; file: TaildropFile; now: number }) {
+type DownloadAction = "open" | "save" | "share";
+
+function InboxRow({
+  endpointTag,
+  file,
+  now,
+  scopeSignal,
+}: {
+  endpointTag: string;
+  file: TaildropFile;
+  now: number;
+  scopeSignal: AbortSignal;
+}) {
   const api = useApi();
-  const host = useDesktopHost();
-  const localHost = useLocalDesktopHost();
   const { t, language } = useI18n();
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<{ transferred: number; size: number } | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const name = props.file.name;
+  const name = file.name;
   const abortRef = useRef<AbortController | null>(null);
-  const downloadRef = useRef(0);
-  useEffect(() => () => abortRef.current?.abort(), []);
-  useEffect(() => {
-    if (localHost === null) {
-      return;
-    }
-    return localHost.taildrop.onDownloadProgress((event) => {
-      if (event.downloadID === downloadRef.current) {
-        setProgress({ transferred: event.transferred, size: event.size });
-      }
-    });
-  }, [localHost]);
+  const shareSupported = canShare() && canShareFiles();
 
-  const download = (action: DesktopTaildropDownloadAction) => {
-    if (busy) {
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const download = (action: DownloadAction) => {
+    if (busy || scopeSignal.aborted) {
       return;
     }
     setBusy(true);
     setProgress(null);
-    const settle = () => {
-      setBusy(false);
-      setProgress(null);
-    };
-    if (localHost !== null) {
-      downloadSequence += 1;
-      downloadRef.current = downloadSequence;
-      void localHost.taildrop
-        .download({
-          downloadID: downloadRef.current,
-          endpointTag: props.endpointTag,
-          name,
-          action,
-        })
-        .catch(action === "share" ? onShareError : showError)
-        .finally(settle);
-      return;
-    }
     const controller = new AbortController();
     abortRef.current = controller;
-    const type = action === "open" ? mediaType(name) : "application/octet-stream";
+    const { signal, dispose } = combineAbortSignals(scopeSignal, controller.signal);
+    const type = action === "save" ? "application/octet-stream" : mediaType(name);
+    const popup =
+      action === "open" && type !== "application/octet-stream" && !isStandalonePwa()
+        ? window.open("", "_blank")
+        : null;
+    if (popup) {
+      popup.opener = null;
+    }
+    const closePopup = () => {
+      if (popup && !popup.closed) {
+        popup.close();
+      }
+    };
     void receiveTaildropFile(
       api,
-      props.endpointTag,
+      endpointTag,
       name,
       type,
-      controller.signal,
-      (transferred, size) => setProgress({ transferred, size }),
+      signal,
+      (transferred, size) => {
+        if (!signal.aborted) {
+          setProgress({ transferred, size });
+        }
+      },
     )
       .then(async (content) => {
+        if (signal.aborted) {
+          closePopup();
+          return;
+        }
         if (action === "save") {
           saveInBrowser(name, content);
           return;
         }
         if (action === "open") {
-          openInBrowser(content);
+          openInBrowser(name, content, popup);
           return;
         }
-        await shareFile(host, name, content, type).catch(onShareError);
+        await shareFile(name, content, type).catch(onShareError);
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
+        closePopup();
+        if (!signal.aborted) {
           showError(error);
         }
       })
-      .finally(settle);
+      .finally(() => {
+        dispose();
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setBusy(false);
+          setProgress(null);
+        }
+      });
   };
 
-  const meta = [
-    formatBytes(props.file.size),
-    props.file.senderName !== "" ? t("From {name}", { name: props.file.senderName }) : "",
-    props.file.modifiedAt > 0n
-      ? formatRelativeTime(Number(props.file.modifiedAt) * 1000, props.now, language)
-      : "",
-  ].filter((part) => part !== "");
-
-  const primaryAction: DesktopTaildropDownloadAction =
-    localHost !== null || host === null ? "open" : "save";
-
   return (
-    <div className={styles.fileItem}>
-      <button type="button" className={styles.fileMain} onClick={() => download(primaryAction)}>
-        <span className={styles.fileName}>{name}</span>
-        <span className={styles.fileMeta}>{meta.join(" · ")}</span>
-        {progress !== null && progress.size > 0 && (
-          <ProgressBar value={progress.transferred / progress.size} />
-        )}
-      </button>
-      {busy && (
-        <div className={styles.fileBusy}>
-          <Spinner />
+    <div className="flex items-center gap-2 pe-2">
+      <button
+        type="button"
+        onClick={() => download("open")}
+        className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
+      >
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+          {busy ? <Loader2 className="size-4 animate-spin" /> : <File className="size-4" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold text-foreground">{name}</div>
+          <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+            <span dir="ltr" className="tabular-mono">
+              {formatBytes(file.size)}
+            </span>
+            {file.senderName !== "" && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">{t("From {name}", { name: file.senderName })}</span>
+              </>
+            )}
+            {file.modifiedAt > 0n && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="truncate">
+                  {formatRelativeTime(Number(file.modifiedAt) * 1000, now, language)}
+                </span>
+              </>
+            )}
+          </div>
+          {progress !== null && progress.size > 0 && (
+            <div className="mt-2">
+              <ProgressBar value={progress.transferred / progress.size} />
+            </div>
+          )}
         </div>
-      )}
-      <OthersMenu className={styles.fileMenu} icon="more_horiz">
-        <MenuItem icon="download" onSelect={() => download("save")}>
-          {t("Save")}
-        </MenuItem>
-        {canShareFiles(host) && (
-          <MenuItem icon="share" onSelect={() => download("share")}>
-            {t("Share")}
-          </MenuItem>
-        )}
-        <MenuItem danger icon="delete" onSelect={() => setConfirmingDelete(true)}>
-          {t("Delete")}
-        </MenuItem>
-      </OthersMenu>
-      {confirmingDelete && (
-        <Dialog onClose={() => setConfirmingDelete(false)}>
-          <h3>{t("Delete")}</h3>
-          <div className="dialog-message">{t("Delete this received file?")}</div>
-          <div className="dialog-message">{name}</div>
-          <div className="row-actions dialog-actions">
-            <Button onClick={() => setConfirmingDelete(false)}>{t("Cancel")}</Button>
-            <Button
-              variant="danger"
+      </button>
+
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={<Button type="button" variant="ghost" size="icon-xs" aria-label={t("Actions")} />}
+        >
+          <MoreHorizontal className="size-4" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onClick={() => download("save")} disabled={busy}>
+            <Download className="size-4" />
+            {t("Save")}
+          </DropdownMenuItem>
+          {shareSupported && (
+            <DropdownMenuItem onClick={() => download("share")} disabled={busy}>
+              <Share2 className="size-4" />
+              {t("Share")}
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem variant="destructive" onClick={() => setConfirmingDelete(true)}>
+            <Trash2 className="size-4" />
+            {t("Delete")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <AlertDialog open={confirmingDelete} onOpenChange={setConfirmingDelete}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("Delete")}</AlertDialogTitle>
+            <AlertDialogDescription className="min-w-0 max-w-full break-words">
+              {t("Delete this received file?")}{" "}
+              <span className="break-all">({name})</span>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction
+              variant="destructive"
               onClick={() => {
-                setConfirmingDelete(false);
                 void api.client
-                  .deleteTaildropFile({ endpointTag: props.endpointTag, name })
+                  .deleteTaildropFile({ endpointTag, name })
                   .catch(showError);
               }}
             >
               {t("Delete")}
-            </Button>
-          </div>
-        </Dialog>
-      )}
+            </AlertDialogAction>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
 
 export function useTaildropSend(tag: string) {
   const api = useApi();
-  const host = useLocalDesktopHost();
   const inputRef = useRef<HTMLInputElement>(null);
-  const targetRef = useRef<TailscalePeer | null>(null);
+  const targetRef = useRef<{ peer: TailscalePeer; api: DaemonApi; tag: string } | null>(null);
 
   const send = (peer: TailscalePeer, files: File[]) => {
     if (files.length === 0) {
       return;
     }
-    if (host !== null) {
-      const local = files
-        .map((file) => ({
-          name: file.name,
-          size: file.size,
-          path: host.taildrop.pathForFile(file),
-        }))
-        .filter((file) => file.path !== "");
-      startDesktopTaildropSend(api, host, tag, peer.stableID, peerDisplayName(peer), local);
-    } else {
-      startTaildropSend(api, tag, peer.stableID, peerDisplayName(peer), files);
-    }
+    startTaildropSend(api, tag, peer.stableID, peerDisplayName(peer), files);
     navigate(taildropPath(tag));
   };
 
@@ -541,7 +798,7 @@ export function useTaildropSend(tag: string) {
     if (!input) {
       return;
     }
-    targetRef.current = peer;
+    targetRef.current = { peer, api, tag };
     input.value = "";
     input.click();
   };
@@ -549,106 +806,18 @@ export function useTaildropSend(tag: string) {
   const element = (
     <input
       ref={inputRef}
-      className={styles.fileInput}
+      className="sr-only"
       type="file"
       multiple
       onChange={(event) => {
-        const peer = targetRef.current;
+        const target = targetRef.current;
         targetRef.current = null;
-        if (peer) {
-          send(peer, Array.from(event.target.files ?? []));
+        if (target && target.api === api && target.tag === tag) {
+          send(target.peer, Array.from(event.target.files ?? []));
         }
       }}
     />
   );
 
   return { send, pick, element };
-}
-
-export function TaildropSendRequestDialog(props: { host: DesktopHost }) {
-  const host = props.host;
-  const [files, setFiles] = useState<DesktopTaildropFile[] | null>(null);
-
-  useEffect(() => host.onTaildropSendRequested((requested) => setFiles(() => requested)), [host]);
-
-  if (files === null) {
-    return null;
-  }
-  return <SendRequestFlow host={host} files={files} onClose={() => setFiles(null)} />;
-}
-
-function SendRequestFlow(props: {
-  host: DesktopHost;
-  files: DesktopTaildropFile[];
-  onClose: () => void;
-}) {
-  const api = useApi();
-  const { t } = useI18n();
-  const serviceStatus = useStream(api.serviceStatus);
-  const tailscale = useStream(api.tailscale);
-
-  const started = serviceStatus.data.status?.status === ServiceStatus_Type.STARTED;
-  const targets = tailscale.data.endpoints
-    .filter((endpoint) => endpoint.canShareFiles)
-    .map((endpoint) => ({
-      endpoint,
-      peers: allPeers(endpoint).filter((peer) => peer.online && peer.canReceiveFiles),
-    }))
-    .filter((target) => target.peers.length > 0);
-
-  const startSending = (tag: string, peer: TailscalePeer) => {
-    startDesktopTaildropSend(
-      api,
-      props.host,
-      tag,
-      peer.stableID,
-      peerDisplayName(peer),
-      props.files,
-    );
-    navigate(taildropPath(tag));
-    props.onClose();
-  };
-
-  let body: ReactNode;
-  if (!started) {
-    body = <div className={styles.emptyHint}>{t("The sing-box service is not running")}</div>;
-  } else if (!tailscale.data.loaded) {
-    body = (
-      <div className={styles.dialogBusy}>
-        <Spinner />
-      </div>
-    );
-  } else if (targets.length === 0) {
-    body = <div className={styles.emptyHint}>{t("No devices can receive files")}</div>;
-  } else {
-    body = targets.map(({ endpoint, peers }) => (
-      <Fragment key={endpoint.endpointTag}>
-        {targets.length > 1 && (
-          <div className="list-section-title">{endpoint.networkName || endpoint.endpointTag}</div>
-        )}
-        {peers.map((peer) => (
-          <button
-            type="button"
-            className="peer-row"
-            key={`${endpoint.endpointTag}:${peer.stableID}`}
-            onClick={() => startSending(endpoint.endpointTag, peer)}
-          >
-            <StateDot tone="good" />
-            <span className="peer-name">{peerDisplayName(peer)}</span>
-            <span className="peer-address">{peer.tailscaleIPs[0] ?? ""}</span>
-          </button>
-        ))}
-      </Fragment>
-    ));
-  }
-
-  return (
-    <Dialog onClose={props.onClose}>
-      <h3>Taildrop</h3>
-      {body}
-      <div className="row-actions dialog-actions">
-        <Button onClick={props.onClose}>{t("Cancel")}</Button>
-      </div>
-    </Dialog>
-  );
 }

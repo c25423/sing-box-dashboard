@@ -1,4 +1,16 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeftRight,
+  ChevronRight,
+  Globe,
+  Loader2,
+  Play,
+  Route,
+  Square,
+  Usb,
+} from "lucide-react";
 
 import {
   formatBitrate,
@@ -7,41 +19,217 @@ import {
   natMappingDescription,
   natMappingTone,
   proxyDisplayType,
-} from "../api/format";
-import { useStream } from "../api/stream";
-import { useSupportsCapability } from "../app/capabilities";
-import { navigate, useApi } from "../app/context";
-import { useLocalDesktopHost } from "../app/desktop";
-import { useStreamingAction } from "../app/hooks";
-import { useI18n } from "../app/i18n";
-import { Icon } from "../components/Icon";
-import { PageHeader } from "../components/PageHeader";
+  type DelayTone,
+} from "@/api/format";
+import { useStream } from "@/api/stream";
+import { useSupportsCapability } from "@/app/capabilities";
+import { navigate, useApi } from "@/app/context";
+import { useStreamingAction } from "@/app/hooks";
+import { useI18n } from "@/app/i18n";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
-  Badge,
-  Button,
-  Card,
-  DataLine,
-  Dialog,
-  Field,
-  MenuItem,
-  MenuLabel,
-  NavRow,
   Select,
-  Spinner,
-  Toggle,
-} from "../components/ui";
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import {
   ServiceStatus_Type,
   type NetworkQualityTestProgress,
   type STUNTestProgress,
   type TailscaleEndpointStatus,
-} from "../gen/daemon/started_service_pb";
-import { useTaildropSendSessions } from "../lib/taildropSend";
-import { allPeers, peerDisplayName, peerSSHAvailable } from "../lib/tailscaleSSH";
-import { useTailscaleSSH } from "./TailscaleSSHConnect";
+} from "@/gen/daemon/started_service_pb";
+import { useTaildropSendSessions } from "@/lib/taildropSend";
+import { cn } from "@/lib/utils";
 
 const NETWORK_QUALITY_DEFAULT_URL = "https://mensura.cdn-apple.com/api/v1/gm/config";
 const STUN_DEFAULT_SERVER = "stun.voipgate.com:3478";
+const DEFAULT_OUTBOUND_VALUE = "__default__";
+
+export type SemanticTone = DelayTone | "info";
+
+const TONE_DOT_CLASSES: Record<SemanticTone, string> = {
+  good: "bg-status-good",
+  medium: "bg-status-medium",
+  bad: "bg-status-bad",
+  info: "bg-status-info",
+  neutral: "bg-muted-foreground/50",
+};
+
+const TONE_BADGE_CLASSES: Record<SemanticTone, string> = {
+  good: "border-status-good/25 bg-status-good/12 text-status-good",
+  medium: "border-status-medium/25 bg-status-medium/12 text-status-medium",
+  bad: "border-status-bad/25 bg-status-bad/12 text-status-bad",
+  info: "border-status-info/25 bg-status-info/12 text-status-info",
+  neutral: "border-border bg-secondary text-secondary-foreground",
+};
+
+const TAILSCALE_STATE_TONES: Record<string, SemanticTone> = {
+  Running: "good",
+  NeedsLogin: "bad",
+  NeedsMachineAuth: "bad",
+  Starting: "medium",
+};
+
+const TUNNEL_STATE_TONES: Record<string, SemanticTone> = {
+  connecting: "medium",
+  "auth-pending": "bad",
+  connected: "good",
+  error: "bad",
+};
+
+export function StatusDot({
+  tone = "neutral",
+  className,
+}: {
+  tone?: SemanticTone;
+  className?: string;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("inline-block size-2 shrink-0 rounded-full", TONE_DOT_CLASSES[tone], className)}
+    />
+  );
+}
+
+export function ToneBadge({
+  tone = "neutral",
+  children,
+  className,
+}: {
+  tone?: SemanticTone;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <Badge
+      variant="outline"
+      className={cn("font-semibold", TONE_BADGE_CLASSES[tone], className)}
+    >
+      {children}
+    </Badge>
+  );
+}
+
+export function ToolSection({
+  title,
+  children,
+  className,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={cn("flex flex-col gap-2", className)}>
+      <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+        {title}
+      </h2>
+      {children}
+    </section>
+  );
+}
+
+export function ToolListSurface({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card text-card-foreground",
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function DataRow({
+  label,
+  value,
+  mono = false,
+  ltr = false,
+  className,
+}: {
+  label: ReactNode;
+  value: ReactNode;
+  mono?: boolean;
+  ltr?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-11 items-center justify-between gap-4 px-4 py-2.5 text-sm",
+        className,
+      )}
+    >
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span
+        className={cn(
+          "min-w-0 text-end font-semibold break-all text-foreground",
+          mono && "tabular-mono",
+        )}
+      >
+        {ltr ? <bdi dir="ltr">{value}</bdi> : value}
+      </span>
+    </div>
+  );
+}
+
+export function ToolsPageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <PageHeader
+      title={title}
+      actions={actions}
+      back={{ label: t("Tools"), onClick: () => navigate("tools") }}
+    />
+  );
+}
+
+function ToolNavRow({
+  icon,
+  title,
+  badge,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: ReactNode;
+  badge?: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none active:bg-muted/70"
+    >
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm font-normal text-foreground">
+        {title}
+      </span>
+      {badge && <div className="flex shrink-0 items-center gap-1.5">{badge}</div>}
+      <ChevronRight className="size-4 shrink-0 text-muted-foreground/70 rtl:rotate-180" />
+    </button>
+  );
+}
 
 export function ToolsView() {
   const api = useApi();
@@ -50,94 +238,25 @@ export function ToolsView() {
   const started = serviceStatus.data.status?.status === ServiceStatus_Type.STARTED;
 
   return (
-    <div className="page">
+    <div className="flex w-full flex-col gap-6">
       <PageHeader title={t("Tools")} />
-      <div className="settings-stack">
+      <div className="flex flex-col gap-6">
         {started && <EndpointRows />}
         {started && <UsbipServerRows />}
-        <div>
-          <div className="list-section-title">{t("Network")}</div>
-          <div className="nav-list">
-            <NavRow
-              icon="network_check"
+        <ToolSection title={t("Network")}>
+          <ToolListSurface>
+            <ToolNavRow
+              icon={<Activity className="size-4" />}
               title={t("Network Quality")}
               onClick={() => navigate("tools/network-quality")}
             />
-            <NavRow icon="swap_horiz" title={t("STUN Test")} onClick={() => navigate("tools/stun")} />
-          </div>
-        </div>
-        <DebugRows />
-      </div>
-    </div>
-  );
-}
-
-function DebugRows() {
-  const host = useLocalDesktopHost();
-  const { t } = useI18n();
-  const [crashUnreadCount, setCrashUnreadCount] = useState(0);
-  const [oomUnreadCount, setOOMUnreadCount] = useState(0);
-  const [powerUnreadCount, setPowerUnreadCount] = useState(0);
-
-  useEffect(() => {
-    if (host === null) {
-      return;
-    }
-    let stale = false;
-    host.reports.crash
-      .list()
-      .then((reports) => {
-        if (!stale) {
-          setCrashUnreadCount(reports.filter((report) => !report.isRead).length);
-        }
-      })
-      .catch(() => {});
-    host.reports.oom
-      .list()
-      .then((reports) => {
-        if (!stale) {
-          setOOMUnreadCount(reports.filter((report) => !report.isRead).length);
-        }
-      })
-      .catch(() => {});
-    host.reports.power
-      .list()
-      .then((reports) => {
-        if (!stale) {
-          setPowerUnreadCount(reports.filter((report) => !report.isRead).length);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [host]);
-
-  if (host === null) {
-    return null;
-  }
-  return (
-    <div>
-      <div className="list-section-title">{t("Debug")}</div>
-      <div className="nav-list">
-        <NavRow
-          icon="bug_report"
-          title={t("Crash Report")}
-          detail={crashUnreadCount > 0 ? crashUnreadCount : undefined}
-          onClick={() => navigate("tools/crash-reports")}
-        />
-        <NavRow
-          icon="memory"
-          title={t("OOM Report")}
-          detail={oomUnreadCount > 0 ? oomUnreadCount : undefined}
-          onClick={() => navigate("tools/oom-reports")}
-        />
-        <NavRow
-          icon="bolt"
-          title={t("Power Report")}
-          detail={powerUnreadCount > 0 ? powerUnreadCount : undefined}
-          onClick={() => navigate("tools/power-reports")}
-        />
+            <ToolNavRow
+              icon={<ArrowLeftRight className="size-4" />}
+              title={t("STUN Test")}
+              onClick={() => navigate("tools/stun")}
+            />
+          </ToolListSurface>
+        </ToolSection>
       </div>
     </div>
   );
@@ -166,253 +285,277 @@ function EndpointRows() {
   return <OpenVPNAndOpenConnectEndpointRows tailscaleRows={tailscaleRows} />;
 }
 
-function OpenVPNAndOpenConnectEndpointRows(props: { tailscaleRows: ReactNode[] }) {
+function OpenVPNAndOpenConnectEndpointRows({ tailscaleRows }: { tailscaleRows: ReactNode[] }) {
   const api = useApi();
   const openConnect = useStream(api.openConnect);
   const openVPN = useStream(api.openVPN);
   const rows = [
-    ...props.tailscaleRows,
+    ...tailscaleRows,
     ...openConnect.data.endpoints.map((endpoint) => (
-      <OpenConnectEndpointRow
+      <TunnelEndpointRow
         key={`openconnect/${endpoint.endpointTag}`}
-        tag={endpoint.endpointTag}
-        showTag={openConnect.data.endpoints.length > 1}
+        title={
+          openConnect.data.endpoints.length > 1 && endpoint.endpointTag !== ""
+            ? `OpenConnect: ${endpoint.endpointTag}`
+            : "OpenConnect"
+        }
+        state={endpoint.state}
+        stateText={endpoint.stateText}
+        onClick={() => navigate(`tools/openconnect/${encodeURIComponent(endpoint.endpointTag)}`)}
       />
     )),
     ...openVPN.data.endpoints.map((endpoint) => (
-      <OpenVPNEndpointRow
+      <TunnelEndpointRow
         key={`openvpn/${endpoint.endpointTag}`}
-        tag={endpoint.endpointTag}
-        showTag={openVPN.data.endpoints.length > 1}
+        title={
+          openVPN.data.endpoints.length > 1 && endpoint.endpointTag !== ""
+            ? `OpenVPN: ${endpoint.endpointTag}`
+            : "OpenVPN"
+        }
+        state={endpoint.state}
+        stateText={endpoint.stateText}
+        onClick={() => navigate(`tools/openvpn/${encodeURIComponent(endpoint.endpointTag)}`)}
       />
     )),
   ];
   return <EndpointsSection rows={rows} />;
 }
 
-function EndpointsSection(props: { rows: ReactNode[] }) {
+function EndpointsSection({ rows }: { rows: ReactNode[] }) {
   const { t } = useI18n();
-  if (props.rows.length === 0) {
+  if (rows.length === 0) {
     return null;
   }
   return (
-    <div>
-      <div className="list-section-title">{t("Endpoints")}</div>
-      <div className="nav-list">{props.rows}</div>
-    </div>
+    <ToolSection title={t("Endpoints")}>
+      <ToolListSurface>{rows}</ToolListSurface>
+    </ToolSection>
   );
 }
 
-function OpenConnectEndpointRow(props: { tag: string; showTag: boolean }) {
+function TunnelEndpointRow({
+  title,
+  state,
+  stateText,
+  onClick,
+}: {
+  title: string;
+  state: string;
+  stateText: string;
+  onClick: () => void;
+}) {
+  const tone = TUNNEL_STATE_TONES[state] ?? "neutral";
   return (
-    <NavRow
-      icon="route"
-      title={props.showTag && props.tag !== "" ? `OpenConnect: ${props.tag}` : "OpenConnect"}
-      onClick={() => navigate(`tools/openconnect/${encodeURIComponent(props.tag)}`)}
+    <ToolNavRow
+      icon={<Route className="size-4" />}
+      title={title}
+      badge={
+        stateText !== "" ? (
+          <ToneBadge tone={tone}>
+            <StatusDot tone={tone} className="size-1.5" />
+            {stateText}
+          </ToneBadge>
+        ) : undefined
+      }
+      onClick={onClick}
     />
   );
 }
 
-function OpenVPNEndpointRow(props: { tag: string; showTag: boolean }) {
-  return (
-    <NavRow
-      icon="route"
-      title={props.showTag && props.tag !== "" ? `OpenVPN: ${props.tag}` : "OpenVPN"}
-      onClick={() => navigate(`tools/openvpn/${encodeURIComponent(props.tag)}`)}
-    />
-  );
-}
-
-function TailscaleEndpointRow(props: { endpoint: TailscaleEndpointStatus; title: string }) {
+function TailscaleEndpointRow({
+  endpoint,
+  title,
+}: {
+  endpoint: TailscaleEndpointStatus;
+  title: string;
+}) {
   const api = useApi();
-  const { t } = useI18n();
-  const ssh = useTailscaleSSH(props.endpoint.endpointTag);
-  const sshPeers = allPeers(props.endpoint).filter(peerSSHAvailable);
   const supportsTaildrop = useSupportsCapability("taildrop");
-  const unreadCount = supportsTaildrop ? props.endpoint.unreadFileCount : 0;
-  const hasFailedSend = useTaildropSendSessions(api, props.endpoint.endpointTag).some(
+  const unreadCount = supportsTaildrop ? endpoint.unreadFileCount : 0;
+  const hasFailedSend = useTaildropSendSessions(api, endpoint.endpointTag).some(
     (session) => session.error !== "",
   );
-
-  let connectMenu: ReactNode;
-  if (sshPeers.length === 1) {
-    connectMenu = (
-      <MenuItem icon="terminal" onSelect={() => ssh.connect(sshPeers[0])}>
-        {t("Connect via SSH")}
-      </MenuItem>
-    );
-  } else if (sshPeers.length > 1) {
-    connectMenu = (
-      <>
-        <MenuLabel>{t("Connect via SSH")}</MenuLabel>
-        {sshPeers.map((peer) => (
-          <MenuItem key={peer.stableID} onSelect={() => ssh.connect(peer)}>
-            {peerDisplayName(peer)}
-          </MenuItem>
-        ))}
-      </>
-    );
-  }
+  const stateTone = TAILSCALE_STATE_TONES[endpoint.backendState] ?? "neutral";
 
   return (
-    <>
-      <NavRow
-        icon="hub"
-        title={props.title}
-        detail={
-          hasFailedSend ? (
-            <Badge tone="danger">!</Badge>
+    <ToolNavRow
+      icon={<Globe className="size-4" />}
+      title={title}
+      badge={
+        <>
+          {endpoint.stateText !== "" && (
+            <ToneBadge tone={stateTone}>
+              <StatusDot tone={stateTone} className="size-1.5" />
+              {endpoint.stateText}
+            </ToneBadge>
+          )}
+          {hasFailedSend ? (
+            <Badge variant="destructive" className="h-5 min-w-5 px-1.5 tabular-mono">
+              !
+            </Badge>
           ) : unreadCount > 0 ? (
-            <Badge tone="accent">{unreadCount}</Badge>
-          ) : undefined
-        }
-        onClick={() =>
-          navigate(`tools/tailscale/${encodeURIComponent(props.endpoint.endpointTag)}`)
-        }
-        contextMenu={connectMenu}
-      />
-      {ssh.element}
-    </>
+            <Badge variant="default" className="h-5 min-w-5 px-1.5 tabular-mono">
+              {unreadCount}
+            </Badge>
+          ) : null}
+        </>
+      }
+      onClick={() => navigate(`tools/tailscale/${encodeURIComponent(endpoint.endpointTag)}`)}
+    />
   );
 }
 
 function UsbipServerRows() {
+  const supported = useSupportsCapability("usbip");
+  if (!supported) {
+    return null;
+  }
+  return <UsbipServerRowsContent />;
+}
+
+function UsbipServerRowsContent() {
   const api = useApi();
   const { t } = useI18n();
   const usbip = useStream(api.usbip);
-  const supported = useSupportsCapability("usbip");
   const servers = usbip.data.servers;
-  if (!supported || !usbip.data.loaded || servers.length === 0) {
+  if (!usbip.data.loaded || servers.length === 0) {
     return null;
   }
   return (
-    <div>
-      <div className="list-section-title">{t("Services")}</div>
-      <div className="nav-list">
+    <ToolSection title={t("Services")}>
+      <ToolListSurface>
         {servers.map((server) => (
-          <NavRow
+          <ToolNavRow
             key={server.serverTag}
-            icon="usb"
+            icon={<Usb className="size-4" />}
             title={
               servers.length > 1 && server.serverTag !== ""
                 ? t("USB/IP: {tag}", { tag: server.serverTag })
-                : "USB/IP"
+                : t("USB/IP")
+            }
+            badge={
+              server.devices.length > 0 ? (
+                <Badge variant="secondary" className="tabular-mono">
+                  {server.devices.length}
+                </Badge>
+              ) : undefined
             }
             onClick={() => navigate(`tools/usbip/${encodeURIComponent(server.serverTag)}`)}
           />
         ))}
-      </div>
+      </ToolListSurface>
+    </ToolSection>
+  );
+}
+
+function encodeOutboundSelectValue(tag: string): string {
+  return tag === "" ? DEFAULT_OUTBOUND_VALUE : `tag:${tag}`;
+}
+
+function decodeOutboundSelectValue(value: string): string {
+  return value === DEFAULT_OUTBOUND_VALUE ? "" : value.slice(4);
+}
+
+function OutboundSelectField({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const api = useApi();
+  const { t } = useI18n();
+  const id = useId();
+  const outbounds = useStream(api.outbounds);
+
+  useEffect(() => {
+    if (
+      value !== "" &&
+      outbounds.data.loaded &&
+      !outbounds.data.outbounds.some((outbound) => outbound.tag === value)
+    ) {
+      onChange("");
+    }
+  }, [value, outbounds.data.loaded, outbounds.data.outbounds, onChange]);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor={id}>{t("Outbound")}</Label>
+      <Select
+        value={encodeOutboundSelectValue(value)}
+        onValueChange={(next) => onChange(decodeOutboundSelectValue(next))}
+        disabled={disabled}
+      >
+        <SelectTrigger
+          id={id}
+          className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="w-(--anchor-width) max-w-(--anchor-width)">
+          <SelectItem value={DEFAULT_OUTBOUND_VALUE}>{t("sing-box default")}</SelectItem>
+          {outbounds.data.outbounds.map((outbound) => (
+            <SelectItem
+              key={outbound.tag}
+              value={encodeOutboundSelectValue(outbound.tag)}
+              className="min-w-0"
+            >
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span className="min-w-0 truncate">{outbound.tag}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {proxyDisplayType(outbound.type)}
+                  {outbound.urlTestDelay > 0 ? ` · ${outbound.urlTestDelay}ms` : ""}
+                </span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </div>
   );
 }
 
-export function ToolsPageHeader(props: { title: string; actions?: ReactNode }) {
+function AccuracyBadge({ accuracy }: { accuracy: number }) {
   const { t } = useI18n();
-  return (
-    <PageHeader
-      title={props.title}
-      actions={props.actions}
-      back={{ label: t("Tools"), onClick: () => navigate("tools") }}
-    />
-  );
-}
-
-function OutboundPicker(props: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
-  const api = useApi();
-  const { t } = useI18n();
-  const outbounds = useStream(api.outbounds);
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-
-  const query = search.trim().toLowerCase();
-  const filtered = outbounds.data.outbounds.filter(
-    (outbound) =>
-      query === "" ||
-      outbound.tag.toLowerCase().includes(query) ||
-      proxyDisplayType(outbound.type).toLowerCase().includes(query),
-  );
-
-  const select = (value: string) => {
-    setOpen(false);
-    if (value !== props.value) {
-      props.onChange(value);
-    }
-  };
-
-  return (
-    <>
-      <Field label={t("Outbound")}>
-        <button
-          type="button"
-          className="select"
-          aria-haspopup="dialog"
-          aria-expanded={open}
-          disabled={props.disabled}
-          onClick={() => {
-            setSearch("");
-            setOpen(true);
-          }}
-        >
-          <span className="select-value">{props.value === "" ? t("Default") : props.value}</span>
-        </button>
-      </Field>
-      {open && (
-        <Dialog onClose={() => setOpen(false)}>
-          <h3>{t("Outbound")}</h3>
-          <Field label={t("Search")}>
-            <input
-              className="input"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </Field>
-          <button type="button" className="peer-row" onClick={() => select("")}>
-            <span className="peer-name">{t("Default")}</span>
-            {props.value === "" && (
-              <span className="badges">
-                <Icon name="check" size={14} />
-              </span>
-            )}
-          </button>
-          {filtered.map((outbound) => (
-            <button type="button" className="peer-row" key={outbound.tag} onClick={() => select(outbound.tag)}>
-              <span className="peer-name">{outbound.tag}</span>
-              <span className="peer-address">
-                {proxyDisplayType(outbound.type)}
-                {outbound.urlTestDelay > 0 ? ` · ${outbound.urlTestDelay}ms` : ""}
-              </span>
-              {props.value === outbound.tag && (
-                <span className="badges">
-                  <Icon name="check" size={14} />
-                </span>
-              )}
-            </button>
-          ))}
-        </Dialog>
-      )}
-    </>
-  );
-}
-
-function AccuracyBadge(props: { accuracy: number }) {
-  const { t } = useI18n();
-  switch (props.accuracy) {
+  switch (accuracy) {
     case 2:
-      return <Badge tone="good">{t("High")}</Badge>;
+      return <ToneBadge tone="good">{t("High")}</ToneBadge>;
     case 1:
-      return <Badge tone="medium">{t("Medium")}</Badge>;
+      return <ToneBadge tone="medium">{t("Medium")}</ToneBadge>;
     default:
-      return <Badge tone="bad">{t("Low")}</Badge>;
+      return <ToneBadge tone="bad">{t("Low")}</ToneBadge>;
   }
+}
+
+function ResultValue({
+  pending,
+  value,
+  badge,
+}: {
+  pending: boolean;
+  value: string;
+  badge: ReactNode;
+}) {
+  return (
+    <span className="inline-flex items-center justify-end gap-2">
+      {pending && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+      <span dir="ltr" className="tabular-mono">
+        {value}
+      </span>
+      {badge}
+    </span>
+  );
 }
 
 export function NetworkQualityView() {
   const api = useApi();
   const { t } = useI18n();
-  const host = useLocalDesktopHost();
-  const serviceStatus = useStream(api.serviceStatus);
-  const started = serviceStatus.data.status?.status === ServiceStatus_Type.STARTED;
-  const standalone = host !== null && !started;
+  const configUrlId = useId();
+  const maxRuntimeId = useId();
+  const serialId = useId();
+  const http3Id = useId();
   const [configURL, setConfigURL] = useState(NETWORK_QUALITY_DEFAULT_URL);
   const [outboundTag, setOutboundTag] = useState("");
   const [serial, setSerial] = useState(false);
@@ -421,31 +564,19 @@ export function NetworkQualityView() {
   const [progress, setProgress] = useState<NetworkQualityTestProgress | null>(null);
   const { running, error, reportError, start: startAction, stop } = useStreamingAction();
 
-  useEffect(() => {
-    if (standalone) {
-      setOutboundTag("");
-    }
-  }, [standalone]);
-
   const start = () =>
     startAction(async (signal) => {
       setProgress(null);
-      const updates =
-        host !== null && !started
-          ? host.tools.startStandaloneNetworkQualityTest(
-              { configURL, serial, http3, maxRuntimeSeconds: maxRuntime },
-              { signal },
-            )
-          : api.client.startNetworkQualityTest(
-              {
-                configURL,
-                outboundTag,
-                serial,
-                http3,
-                maxRuntimeSeconds: maxRuntime,
-              },
-              { signal },
-            );
+      const updates = api.client.startNetworkQualityTest(
+        {
+          configURL,
+          outboundTag,
+          serial,
+          http3,
+          maxRuntimeSeconds: maxRuntime,
+        },
+        { signal },
+      );
       for await (const update of updates) {
         setProgress(update);
         if (update.error !== "") {
@@ -456,157 +587,231 @@ export function NetworkQualityView() {
 
   const finished = progress?.isFinal ?? false;
   const phase = progress?.phase ?? 0;
+  const hasNetworkMetrics =
+    progress !== null &&
+    (progress.idleLatencyMs > 0 ||
+      progress.downloadCapacity > 0n ||
+      progress.uploadCapacity > 0n ||
+      progress.downloadRPM > 0 ||
+      progress.uploadRPM > 0);
+  const showNetworkRows = progress !== null && (error === "" || hasNetworkMetrics);
 
   return (
-    <div className="page">
+    <div className="flex w-full flex-col gap-6">
       <ToolsPageHeader title={t("Network Quality")} />
-      <div className="settings-stack">
-        <Card>
-          <Field label={t("Configuration URL")}>
-            <input
-              className="input"
-              value={configURL}
-              onChange={(event) => setConfigURL(event.target.value)}
-              disabled={running}
-            />
-          </Field>
-          {!standalone && (
-            <OutboundPicker value={outboundTag} onChange={setOutboundTag} disabled={running} />
-          )}
-          <Field label={t("Max runtime")}>
-            <Select
-              options={[20, 30, 60].map((count) => ({
-                value: count,
-                label: t("{count} seconds", { count }),
-              }))}
-              value={maxRuntime}
-              onChange={setMaxRuntime}
-              disabled={running}
-            />
-          </Field>
-          <Toggle label={t("Serial")} value={serial} onChange={setSerial} disabled={running} />
-          <Toggle label="HTTP/3" value={http3} onChange={setHttp3} disabled={running} />
-          <div className="row-actions" style={{ marginTop: 10 }}>
-            {running ? (
-              <Button variant="danger" onClick={stop}>
-                <Icon name="stop" size={13} />
-                {t("Cancel test")}
-              </Button>
-            ) : (
-              <Button variant="primary" onClick={start}>
-                <Icon name="play_arrow" size={13} />
-                {t("Start test")}
-              </Button>
-            )}
-          </div>
+      <div className="flex flex-col gap-4">
+        <Card size="sm">
+          <CardContent>
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!running) {
+                  start();
+                }
+              }}
+            >
+              <div className="flex flex-col gap-2">
+                <Label htmlFor={configUrlId}>{t("Configuration URL")}</Label>
+                <Input
+                  id={configUrlId}
+                  dir="ltr"
+                  value={configURL}
+                  onChange={(event) => setConfigURL(event.target.value)}
+                  disabled={running}
+                />
+              </div>
+
+              <OutboundSelectField
+                value={outboundTag}
+                onChange={setOutboundTag}
+                disabled={running}
+              />
+
+              <div className="flex flex-col gap-2">
+                <Label htmlFor={maxRuntimeId}>{t("Max runtime")}</Label>
+                <Select
+                  value={String(maxRuntime)}
+                  onValueChange={(value) => setMaxRuntime(Number(value))}
+                  disabled={running}
+                >
+                  <SelectTrigger
+                    id={maxRuntimeId}
+                    className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="w-(--anchor-width) max-w-(--anchor-width)">
+                    {[20, 30, 60].map((count) => (
+                      <SelectItem key={count} value={String(count)}>
+                        {t("{count} seconds", { count })}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-3 pt-1">
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor={serialId}>{t("Serial")}</Label>
+                  <Switch
+                    id={serialId}
+                    checked={serial}
+                    onCheckedChange={setSerial}
+                    disabled={running}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <Label htmlFor={http3Id}>HTTP/3</Label>
+                  <Switch
+                    id={http3Id}
+                    checked={http3}
+                    onCheckedChange={setHttp3}
+                    disabled={running}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-1">
+                {running ? (
+                  <Button type="button" variant="destructive" className="w-full" onClick={stop}>
+                    <Square className="size-3.5" />
+                    {t("Cancel test")}
+                  </Button>
+                ) : (
+                  <Button type="submit" className="w-full">
+                    <Play className="size-3.5" />
+                    {t("Start test")}
+                  </Button>
+                )}
+              </div>
+            </form>
+          </CardContent>
         </Card>
+
         {(running || progress !== null || error !== "") && (
-        <Card title={t("Results")}>
-          {error !== "" && (
-            <div className="banner error" style={{ marginBottom: 10 }}>
-              <Icon name="warning_amber" />
-              <div>{error}</div>
-            </div>
-          )}
-          {progress && (
-            <>
-              <DataLine
-                label={t("Idle latency")}
-                value={progress.idleLatencyMs > 0 ? `${progress.idleLatencyMs} ms` : "-"}
-              />
-              <DataLine
-                label={t("Download")}
-                value={
-                  <ResultValue
-                    pending={running && !finished && phase === 1}
-                    value={progress.downloadCapacity > 0n ? formatBitrate(progress.downloadCapacity) : "-"}
-                    badge={finished && progress.downloadCapacity > 0n ? <AccuracyBadge accuracy={progress.downloadCapacityAccuracy} /> : null}
+          <Card size="sm">
+            <CardHeader className="border-b border-border/50">
+              <CardTitle>{t("Results")}</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 px-0 group-data-[size=sm]/card:px-0">
+              {error !== "" && (
+                <div className="px-4">
+                  <Alert variant="destructive">
+                    <AlertTriangle className="size-4" />
+                    <AlertDescription className="break-words text-destructive">
+                      {error}
+                    </AlertDescription>
+                  </Alert>
+                </div>
+              )}
+              {showNetworkRows && (
+                <div className="divide-y divide-border/50">
+                  <DataRow
+                    label={t("Idle latency")}
+                    value={progress.idleLatencyMs > 0 ? `${progress.idleLatencyMs} ms` : "-"}
+                    mono
+                    ltr
                   />
-                }
-              />
-              <DataLine
-                label={t("Upload")}
-                value={
-                  <ResultValue
-                    pending={running && !finished && phase === 2}
-                    value={progress.uploadCapacity > 0n ? formatBitrate(progress.uploadCapacity) : "-"}
-                    badge={finished && progress.uploadCapacity > 0n ? <AccuracyBadge accuracy={progress.uploadCapacityAccuracy} /> : null}
+                  <DataRow
+                    label={t("Download")}
+                    value={
+                      <ResultValue
+                        pending={running && !finished && phase === 1}
+                        value={
+                          progress.downloadCapacity > 0n
+                            ? formatBitrate(progress.downloadCapacity)
+                            : "-"
+                        }
+                        badge={
+                          finished && progress.downloadCapacity > 0n ? (
+                            <AccuracyBadge accuracy={progress.downloadCapacityAccuracy} />
+                          ) : null
+                        }
+                      />
+                    }
                   />
-                }
-              />
-              <DataLine
-                label={t("Download RPM")}
-                value={
-                  <ResultValue
-                    pending={running && !finished && phase === 1}
-                    value={progress.downloadRPM > 0 ? String(progress.downloadRPM) : "-"}
-                    badge={finished && progress.downloadRPM > 0 ? <AccuracyBadge accuracy={progress.downloadRPMAccuracy} /> : null}
+                  <DataRow
+                    label={t("Upload")}
+                    value={
+                      <ResultValue
+                        pending={running && !finished && phase === 2}
+                        value={
+                          progress.uploadCapacity > 0n
+                            ? formatBitrate(progress.uploadCapacity)
+                            : "-"
+                        }
+                        badge={
+                          finished && progress.uploadCapacity > 0n ? (
+                            <AccuracyBadge accuracy={progress.uploadCapacityAccuracy} />
+                          ) : null
+                        }
+                      />
+                    }
                   />
-                }
-              />
-              <DataLine
-                label={t("Upload RPM")}
-                value={
-                  <ResultValue
-                    pending={running && !finished && phase === 2}
-                    value={progress.uploadRPM > 0 ? String(progress.uploadRPM) : "-"}
-                    badge={finished && progress.uploadRPM > 0 ? <AccuracyBadge accuracy={progress.uploadRPMAccuracy} /> : null}
+                  <DataRow
+                    label={t("Download RPM")}
+                    value={
+                      <ResultValue
+                        pending={running && !finished && phase === 1}
+                        value={progress.downloadRPM > 0 ? String(progress.downloadRPM) : "-"}
+                        badge={
+                          finished && progress.downloadRPM > 0 ? (
+                            <AccuracyBadge accuracy={progress.downloadRPMAccuracy} />
+                          ) : null
+                        }
+                      />
+                    }
                   />
-                }
-              />
-              <DataLine
-                label={t("Elapsed")}
-                value={`${(Number(progress.elapsedMs) / 1000).toFixed(1)}s`}
-              />
-            </>
-          )}
-          {!progress && running && (
-            <div className="hint" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <Spinner /> {t("Fetching configuration...")}
-            </div>
-          )}
-        </Card>
+                  <DataRow
+                    label={t("Upload RPM")}
+                    value={
+                      <ResultValue
+                        pending={running && !finished && phase === 2}
+                        value={progress.uploadRPM > 0 ? String(progress.uploadRPM) : "-"}
+                        badge={
+                          finished && progress.uploadRPM > 0 ? (
+                            <AccuracyBadge accuracy={progress.uploadRPMAccuracy} />
+                          ) : null
+                        }
+                      />
+                    }
+                  />
+                  <DataRow
+                    label={t("Elapsed")}
+                    value={`${(Number(progress.elapsedMs) / 1000).toFixed(1)}s`}
+                    mono
+                    ltr
+                  />
+                </div>
+              )}
+              {!progress && running && (
+                <div className="flex items-center gap-2 px-4 py-1 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>{t("Fetching configuration...")}</span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         )}
       </div>
     </div>
   );
 }
 
-function ResultValue(props: { pending: boolean; value: string; badge: React.ReactNode }) {
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 7 }}>
-      {props.pending && <Spinner />}
-      {props.value}
-      {props.badge}
-    </span>
-  );
-}
-
 export function STUNTestView() {
   const api = useApi();
   const { t } = useI18n();
-  const host = useLocalDesktopHost();
-  const serviceStatus = useStream(api.serviceStatus);
-  const started = serviceStatus.data.status?.status === ServiceStatus_Type.STARTED;
-  const standalone = host !== null && !started;
+  const serverId = useId();
   const [server, setServer] = useState(STUN_DEFAULT_SERVER);
   const [outboundTag, setOutboundTag] = useState("");
   const [progress, setProgress] = useState<STUNTestProgress | null>(null);
   const { running, error, reportError, start: startAction, stop } = useStreamingAction();
 
-  useEffect(() => {
-    if (standalone) {
-      setOutboundTag("");
-    }
-  }, [standalone]);
-
   const start = () =>
     startAction(async (signal) => {
       setProgress(null);
-      const updates =
-        host !== null && !started
-          ? host.tools.startStandaloneSTUNTest({ server }, { signal })
-          : api.client.startSTUNTest({ server, outboundTag }, { signal });
+      const updates = api.client.startSTUNTest({ server, outboundTag }, { signal });
       for await (const update of updates) {
         setProgress(update);
         if (update.error !== "") {
@@ -615,93 +820,134 @@ export function STUNTestView() {
       }
     });
 
+  const stunHasResults =
+    progress !== null &&
+    (progress.externalAddr !== "" || progress.natMapping > 0 || progress.natFiltering > 0);
+  const showStunRows = progress !== null && (error === "" || stunHasResults);
+
   return (
-    <div className="page">
+    <div className="flex w-full flex-col gap-6">
       <ToolsPageHeader title={t("STUN Test")} />
-      <div className="settings-stack">
-        <Card>
-          <Field label={t("Server")}>
-            <input
-              className="input"
-              value={server}
-              onChange={(event) => setServer(event.target.value)}
-              disabled={running}
-            />
-          </Field>
-          {!standalone && (
-            <OutboundPicker value={outboundTag} onChange={setOutboundTag} disabled={running} />
-          )}
-          <div className="row-actions" style={{ marginTop: 10 }}>
-            {running ? (
-              <Button variant="danger" onClick={stop}>
-                <Icon name="stop" size={13} />
-                {t("Cancel test")}
-              </Button>
-            ) : (
-              <Button variant="primary" onClick={start}>
-                <Icon name="play_arrow" size={13} />
-                {t("Start test")}
-              </Button>
-            )}
-          </div>
-        </Card>
-        {(running || progress !== null || error !== "") && (
-        <Card title={t("Results")}>
-          {error !== "" && (
-            <div className="banner error" style={{ marginBottom: 10 }}>
-              <Icon name="warning_amber" />
-              <div>{error}</div>
-            </div>
-          )}
-          {progress && (
-            <>
-              <DataLine label={t("External address")} value={progress.externalAddr || "-"} />
-              <DataLine
-                label={t("Latency")}
-                value={progress.latencyMs > 0 ? `${progress.latencyMs} ms` : "-"}
+      <div className="flex flex-col gap-4">
+        <Card size="sm">
+          <CardContent>
+            <form
+              className="flex flex-col gap-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!running) {
+                  start();
+                }
+              }}
+            >
+              <div className="flex flex-col gap-2">
+                <Label htmlFor={serverId}>{t("Server")}</Label>
+                <Input
+                  id={serverId}
+                  dir="ltr"
+                  value={server}
+                  onChange={(event) => setServer(event.target.value)}
+                  disabled={running}
+                />
+              </div>
+
+              <OutboundSelectField
+                value={outboundTag}
+                onChange={setOutboundTag}
+                disabled={running}
               />
-              {progress.isFinal && !progress.natTypeSupported ? (
-                <DataLine label={t("NAT type detection")} value={t("Not supported by server")} />
-              ) : (
-                <>
-                  <DataLine
-                    label={t("NAT mapping")}
-                    value={
-                      progress.natMapping > 0 ? (
-                        <Badge tone={natMappingTone(progress.natMapping)}>
-                          {natMappingDescription(progress.natMapping)}
-                        </Badge>
-                      ) : running ? (
-                        <Spinner />
-                      ) : (
-                        "-"
-                      )
-                    }
-                  />
-                  <DataLine
-                    label={t("NAT filtering")}
-                    value={
-                      progress.natFiltering > 0 ? (
-                        <Badge tone={natFilteringTone(progress.natFiltering)}>
-                          {natFilteringDescription(progress.natFiltering)}
-                        </Badge>
-                      ) : running ? (
-                        <Spinner />
-                      ) : (
-                        "-"
-                      )
-                    }
-                  />
-                </>
-              )}
-            </>
-          )}
-          {!progress && running && (
-            <div className="hint" style={{ display: "flex", gap: 8, alignItems: "center" }}>
-              <Spinner /> {t("Binding...")}
-            </div>
-          )}
+
+              <div className="flex flex-col gap-2 pt-1">
+                {running ? (
+                  <Button type="button" variant="destructive" className="w-full" onClick={stop}>
+                    <Square className="size-3.5" />
+                    {t("Cancel test")}
+                  </Button>
+                ) : (
+                  <Button type="submit" className="w-full">
+                    <Play className="size-3.5" />
+                    {t("Start test")}
+                  </Button>
+                )}
+              </div>
+            </form>
+          </CardContent>
         </Card>
+
+        {(running || progress !== null || error !== "") && (
+          <Card size="sm">
+            <CardHeader className="border-b border-border/50">
+              <CardTitle>{t("Results")}</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 px-0 group-data-[size=sm]/card:px-0">
+              {error !== "" && (
+                <div className="px-4">
+                  <Alert variant="destructive">
+                    <AlertTriangle className="size-4" />
+                    <AlertDescription className="break-words text-destructive">
+                      {error}
+                    </AlertDescription>
+                  </Alert>
+                </div>
+              )}
+              {showStunRows && (
+                <div className="divide-y divide-border/50">
+                  <DataRow
+                    label={t("External address")}
+                    value={progress.externalAddr || "-"}
+                    mono
+                    ltr
+                  />
+                  <DataRow
+                    label={t("Latency")}
+                    value={progress.latencyMs > 0 ? `${progress.latencyMs} ms` : "-"}
+                    mono
+                    ltr
+                  />
+                  {progress.isFinal && !progress.natTypeSupported ? (
+                    <DataRow label={t("NAT type detection")} value={t("Not supported by server")} />
+                  ) : (
+                    <>
+                      <DataRow
+                        label={t("NAT mapping")}
+                        value={
+                          progress.natMapping > 0 ? (
+                            <ToneBadge tone={natMappingTone(progress.natMapping)}>
+                              {natMappingDescription(progress.natMapping)}
+                            </ToneBadge>
+                          ) : running ? (
+                            <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                          ) : (
+                            "-"
+                          )
+                        }
+                      />
+                      <DataRow
+                        label={t("NAT filtering")}
+                        value={
+                          progress.natFiltering > 0 ? (
+                            <ToneBadge tone={natFilteringTone(progress.natFiltering)}>
+                              {natFilteringDescription(progress.natFiltering)}
+                            </ToneBadge>
+                          ) : running ? (
+                            <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                          ) : (
+                            "-"
+                          )
+                        }
+                      />
+                    </>
+                  )}
+                </div>
+              )}
+              {!progress && running && (
+                <div className="flex items-center gap-2 px-4 py-1 text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" />
+                  <span>{t("Binding...")}</span>
+                </div>
+              )}
+            </CardContent>
+          </Card>
         )}
       </div>
     </div>

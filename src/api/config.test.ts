@@ -92,7 +92,70 @@ describe("normalizeServerUrl", () => {
     expect(normalizeServerUrl(" http://10.0.0.1:9090/ ")).toBe("10.0.0.1:9090");
     expect(normalizeServerUrl("10.0.0.1:9090/")).toBe("10.0.0.1:9090");
     expect(normalizeServerUrl("https://example.com//")).toBe("https://example.com");
+    expect(normalizeServerUrl("http://example.com/api/")).toBe("example.com/api");
+    expect(normalizeServerUrl("http://[::1]:9090/")).toBe("[::1]:9090");
+    expect(normalizeServerUrl("[::1]:9090/")).toBe("[::1]:9090");
+    expect(normalizeServerUrl("https://[2001:db8::1]:443/")).toBe("https://[2001:db8::1]:443");
+    expect(normalizeServerUrl("HTTPS://example.com")).toBe("https://example.com");
     expect(normalizeServerUrl("")).toBe("");
+  });
+
+  it("returns empty string for bare schemes, non-HTTP schemes, and invalid hostnames", () => {
+    expect(normalizeServerUrl("http://")).toBe("");
+    expect(normalizeServerUrl("https://")).toBe("");
+    expect(normalizeServerUrl("http:///")).toBe("");
+    expect(normalizeServerUrl("https:///")).toBe("");
+    expect(normalizeServerUrl("http:")).toBe("");
+    expect(normalizeServerUrl("https:")).toBe("");
+    expect(normalizeServerUrl("HTTP://")).toBe("");
+    expect(normalizeServerUrl("HTTPS:///")).toBe("");
+    expect(normalizeServerUrl("http:///example.com")).toBe("");
+    expect(normalizeServerUrl("https:///example.com")).toBe("");
+    expect(normalizeServerUrl("https://http://example.com")).toBe("");
+    expect(normalizeServerUrl("https://ws://example.com")).toBe("");
+    expect(normalizeServerUrl("http://https://example.com")).toBe("");
+    expect(normalizeServerUrl("http://http://")).toBe("");
+    expect(normalizeServerUrl("http://https://")).toBe("");
+    expect(normalizeServerUrl("https://https://")).toBe("");
+    expect(normalizeServerUrl("https://http://")).toBe("");
+    expect(normalizeServerUrl("https://ws://")).toBe("");
+    expect(normalizeServerUrl("http://http:/example.com")).toBe("");
+    expect(normalizeServerUrl("http://\\example.com")).toBe("");
+    expect(normalizeServerUrl("https://http:\\\\example.com")).toBe("");
+    expect(normalizeServerUrl("ws:\\\\example.com")).toBe("");
+    expect(normalizeServerUrl("http://example.com\\path")).toBe("");
+    expect(normalizeServerUrl("\\example.com")).toBe("");
+    expect(normalizeServerUrl("ws:")).toBe("");
+    expect(normalizeServerUrl("ws://example.com")).toBe("");
+    expect(normalizeServerUrl("ftp://example.com")).toBe("");
+    expect(normalizeServerUrl(":9090")).toBe("");
+    expect(normalizeServerUrl("not a url")).toBe("");
+  });
+
+  it("rejects query strings, fragments, and embedded credentials", () => {
+    expect(normalizeServerUrl("http://example.com?foo=bar")).toBe("");
+    expect(normalizeServerUrl("https://example.com/api?token=1")).toBe("");
+    expect(normalizeServerUrl("example.com:9090?")).toBe("");
+    expect(normalizeServerUrl("http://example.com#section")).toBe("");
+    expect(normalizeServerUrl("https://example.com/api#")).toBe("");
+    expect(normalizeServerUrl("http://user:pass@example.com")).toBe("");
+    expect(normalizeServerUrl("https://user@example.com:9090")).toBe("");
+    expect(normalizeServerUrl("http://:pass@example.com")).toBe("");
+    expect(normalizeServerUrl("http://@example.com")).toBe("");
+    expect(normalizeServerUrl("user:pass@example.com")).toBe("");
+  });
+
+  it("is idempotent across normalized URLs", () => {
+    for (const input of [
+      "http://10.0.0.1:9090/",
+      "https://example.com/api/",
+      "HTTPS://[::1]:443/",
+      "localhost:9090",
+    ]) {
+      const once = normalizeServerUrl(input);
+      expect(once).not.toBe("");
+      expect(normalizeServerUrl(once)).toBe(once);
+    }
   });
 });
 

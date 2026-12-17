@@ -4,6 +4,7 @@ import {
   DEFAULT_DARK_THEME_NAME,
   DEFAULT_LIGHT_THEME_NAME,
   DEFAULT_TERMINAL_FONT_SIZE,
+  isValidTerminalFontSize,
   type TerminalConfig,
 } from "./tailscaleSSH";
 
@@ -15,7 +16,10 @@ export interface TerminalThemeEntry {
   theme: ITheme;
 }
 
-export const DEFAULT_TERMINAL_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+export const DEFAULT_TERMINAL_FONT_NAME = "Sarasa Mono SC";
+
+export const DEFAULT_TERMINAL_FONT =
+  `"${DEFAULT_TERMINAL_FONT_NAME}", "Apple Color Emoji", "Noto Color Emoji", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
 
 // Default themes, matching sing-box-for-apple (light: Alabaster, dark: Afterglow).
 const ALABASTER: TerminalThemeEntry = {
@@ -87,18 +91,39 @@ export function seedTheme(name: string): TerminalThemeEntry | undefined {
 }
 
 export function parseCustomTheme(json: string): ITheme | null {
-  if (json.trim() === "") {
+  if (typeof json !== "string" || json.trim() === "") {
     return null;
   }
   try {
     const value: unknown = JSON.parse(json);
-    if (value && typeof value === "object" && !Array.isArray(value)) {
-      return value as ITheme;
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return null;
     }
+    const theme: Record<string, string | string[]> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (
+        key === "__proto__" ||
+        key === "constructor" ||
+        key === "prototype" ||
+        key in Object.prototype
+      ) {
+        return null;
+      }
+      if (key === "extendedAnsi") {
+        if (!Array.isArray(entry) || !entry.every((item) => typeof item === "string")) {
+          return null;
+        }
+        theme[key] = entry;
+      } else if (typeof entry === "string") {
+        theme[key] = entry;
+      } else {
+        return null;
+      }
+    }
+    return theme as ITheme;
   } catch {
     return null;
   }
-  return null;
 }
 
 function themeName(config: TerminalConfig, scheme: Scheme): string {
@@ -128,8 +153,8 @@ export async function resolveTheme(config: TerminalConfig, scheme: Scheme): Prom
 }
 
 export function terminalFontFamily(config: TerminalConfig): string {
-  const family = config.fontFamily.trim();
-  if (!family) {
+  const family = typeof config.fontFamily === "string" ? config.fontFamily.trim() : "";
+  if (!family || family.toLowerCase() === DEFAULT_TERMINAL_FONT_NAME.toLowerCase()) {
     return DEFAULT_TERMINAL_FONT;
   }
   const quoted = /\s/.test(family) ? `"${family}"` : family;
@@ -137,5 +162,5 @@ export function terminalFontFamily(config: TerminalConfig): string {
 }
 
 export function terminalFontSize(config: TerminalConfig): number {
-  return config.fontSize > 0 ? config.fontSize : DEFAULT_TERMINAL_FONT_SIZE;
+  return isValidTerminalFontSize(config.fontSize) ? config.fontSize : DEFAULT_TERMINAL_FONT_SIZE;
 }

@@ -32,7 +32,7 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
   private status: GrpcStatus | null = null;
 
   constructor(private options: WebSocketStreamOptions<Req, Res>) {
-    const baseUrl = serverConnectUrl(options.config.url).replace(/^http/, "ws");
+    const baseUrl = serverConnectUrl(options.config.url).replace(/^http/i, "ws");
     let socket: WebSocket;
     try {
       socket = new WebSocket(`${baseUrl}/${options.service}/${options.method}`, [
@@ -45,6 +45,9 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
     this.socket = socket;
     socket.binaryType = "arraybuffer";
     socket.onopen = () => {
+      if (this.ended) {
+        return;
+      }
       let headers = `content-type: application/grpc-web+proto\r\nx-grpc-web: 1\r\naccept-language: ${options.language}\r\n`;
       if (options.config.secret) {
         headers += `authorization: Bearer ${options.config.secret}\r\n`;
@@ -96,6 +99,8 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
       return;
     }
     this.ended = true;
+    this.pendingSends = [];
+    this.buffer = new Uint8Array(0);
     this.socket?.close();
   }
 
@@ -104,28 +109,40 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
       return;
     }
     this.ended = true;
+    this.pendingSends = [];
+    this.buffer = new Uint8Array(0);
     this.socket?.close();
     this.options.onEnd(status, error);
   }
 
   private receive(chunk: Uint8Array) {
-    if (this.ended) {
+    if (this.ended || chunk.byteLength === 0) {
       return;
     }
-    const merged = new Uint8Array(this.buffer.length + chunk.length);
-    merged.set(this.buffer);
-    merged.set(chunk, this.buffer.length);
-    this.buffer = merged;
-    while (this.buffer.length >= 5) {
-      const flag = this.buffer[0];
+    let data: Uint8Array;
+    if (this.buffer.byteLength === 0) {
+      data = chunk;
+    } else {
+      data = new Uint8Array(this.buffer.byteLength + chunk.byteLength);
+      data.set(this.buffer);
+      data.set(chunk, this.buffer.byteLength);
+      this.buffer = new Uint8Array(0);
+    }
+
+    let offset = 0;
+    while (!this.ended && data.byteLength - offset >= 5) {
+      const flag = data[offset];
       const length =
-        ((this.buffer[1] << 24) | (this.buffer[2] << 16) | (this.buffer[3] << 8) | this.buffer[4]) >>>
+        ((data[offset + 1] << 24) |
+          (data[offset + 2] << 16) |
+          (data[offset + 3] << 8) |
+          data[offset + 4]) >>>
         0;
-      if (this.buffer.length < 5 + length) {
-        return;
+      if (data.byteLength - offset < 5 + length) {
+        break;
       }
-      const body = this.buffer.slice(5, 5 + length);
-      this.buffer = this.buffer.slice(5 + length);
+      const body = data.subarray(offset + 5, offset + 5 + length);
+      offset += 5 + length;
       if ((flag & 0x80) !== 0) {
         this.receiveMetadata(body);
       } else {
@@ -136,6 +153,10 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
           return;
         }
       }
+    }
+
+    if (!this.ended && offset < data.byteLength) {
+      this.buffer = data.slice(offset);
     }
   }
 
@@ -153,7 +174,8 @@ export class GrpcWebSocketStream<Req extends DescMessage, Res extends DescMessag
       this.headersSeen = true;
       return;
     }
-    const code = Number(headers["grpc-status"] ?? "2");
+    const rawStatus = headers["grpc-status"] ?? "";
+    const code = /^\d+$/.test(rawStatus) ? Number(rawStatus) : 2;
     let message = headers["grpc-message"] ?? "";
     try {
       message = decodeURIComponent(message);

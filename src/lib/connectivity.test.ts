@@ -1,3 +1,4 @@
+import { Code } from "@connectrpc/connect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -21,19 +22,26 @@ describe("isOpaqueNetworkError", () => {
 });
 
 describe("isUnknownServiceError", () => {
-  it("matches a gRPC unimplemented for the daemon service", () => {
+  it("matches raw Connect errors, describeError-stripped messages, and Unimplemented error codes", () => {
     expect(isUnknownServiceError("[unimplemented] unknown service daemon.StartedService")).toBe(
       true,
     );
     expect(
       isUnknownServiceError("[unimplemented] unknown service some/prefix/daemon.StartedService"),
     ).toBe(true);
+    expect(isUnknownServiceError("unknown service daemon.StartedService")).toBe(true);
+    expect(isUnknownServiceError("unknown service some/prefix/daemon.StartedService")).toBe(true);
+    expect(isUnknownServiceError("daemon.StartedService not available", Code.Unimplemented)).toBe(
+      true,
+    );
   });
 
   it("ignores other errors", () => {
     expect(isUnknownServiceError("[unauthenticated] bad secret")).toBe(false);
     expect(isUnknownServiceError("Failed to fetch")).toBe(false);
     expect(isUnknownServiceError("[unimplemented] unknown method GetVersion")).toBe(false);
+    expect(isUnknownServiceError("unknown method GetVersion", Code.Unimplemented)).toBe(false);
+    expect(isUnknownServiceError("permission denied for daemon.StartedService")).toBe(false);
   });
 });
 

@@ -10,11 +10,15 @@ export type WebUsbStatus =
   | { available: false; reason: WebUsbUnavailableReason };
 
 export function webusbStatus(): WebUsbStatus {
-  if (typeof navigator === "undefined" || !("usb" in navigator)) {
+  if (typeof navigator === "undefined") {
     return { available: false, reason: "unsupported" };
   }
-  if (!window.isSecureContext) {
+  // Check secure context first because Chromium hides navigator.usb on insecure origins.
+  if (typeof window !== "undefined" && !window.isSecureContext) {
     return { available: false, reason: "insecure" };
+  }
+  if (!("usb" in navigator)) {
+    return { available: false, reason: "unsupported" };
   }
   return { available: true };
 }

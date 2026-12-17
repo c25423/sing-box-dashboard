@@ -22,8 +22,51 @@ export function createServerId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const SCHEME_PREFIX_RE = /^[a-z][a-z0-9+.-]*:(?:\/|$)/i;
+
 export function normalizeServerUrl(url: string): string {
-  return url.trim().replace(/\/+$/, "").replace(/^http:\/\//i, "");
+  const trimmed = url.trim();
+  if (trimmed === "" || trimmed.includes("\\") || trimmed.includes("?") || trimmed.includes("#")) {
+    return "";
+  }
+  const hasHttps = /^https:\/\//i.test(trimmed);
+  const hasHttp = /^http:\/\//i.test(trimmed);
+  if (!hasHttps && !hasHttp && SCHEME_PREFIX_RE.test(trimmed)) {
+    return "";
+  }
+  const withoutScheme = hasHttps
+    ? trimmed.slice("https://".length)
+    : hasHttp
+      ? trimmed.slice("http://".length)
+      : trimmed;
+  if (
+    withoutScheme === "" ||
+    withoutScheme.startsWith("/") ||
+    SCHEME_PREFIX_RE.test(withoutScheme)
+  ) {
+    return "";
+  }
+  const hostPart = withoutScheme.replace(/\/+$/, "");
+  if (hostPart === "" || hostPart.split("/")[0].includes("@")) {
+    return "";
+  }
+  const canonical = hasHttps ? `https://${hostPart}` : hostPart;
+  const candidate = hasHttps ? canonical : `http://${canonical}`;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      !parsed.hostname ||
+      parsed.search !== "" ||
+      parsed.hash !== "" ||
+      parsed.username !== "" ||
+      parsed.password !== ""
+    ) {
+      return "";
+    }
+  } catch {
+    return "";
+  }
+  return canonical;
 }
 
 export function serverConnectUrl(url: string): string {
@@ -48,13 +91,17 @@ export function serverDisplayName(server: Server): string {
 function migrateLegacy(): ServersState | null {
   const parsed = loadStoredJson(LEGACY_STORAGE_KEY) as { url?: string; secret?: string } | null;
   removeStoredValue(LEGACY_STORAGE_KEY);
-  if (!parsed || typeof parsed.url !== "string" || parsed.url === "") {
+  if (!parsed || typeof parsed.url !== "string") {
+    return null;
+  }
+  const url = normalizeServerUrl(parsed.url);
+  if (url === "") {
     return null;
   }
   const server: Server = {
     id: createServerId(),
     name: "",
-    url: normalizeServerUrl(parsed.url),
+    url,
     secret: typeof parsed.secret === "string" ? parsed.secret : "",
   };
   return { servers: [server], activeId: server.id };
@@ -71,12 +118,14 @@ export function loadServersState(): ServersState {
         typeof server.url === "string" &&
         server.url !== "",
     );
-    const normalized = servers.map((server) => ({
-      ...server,
-      name: typeof server.name === "string" ? server.name : "",
-      secret: typeof server.secret === "string" ? server.secret : "",
-      url: normalizeServerUrl(server.url),
-    }));
+    const normalized = servers
+      .map((server) => ({
+        ...server,
+        name: typeof server.name === "string" ? server.name : "",
+        secret: typeof server.secret === "string" ? server.secret : "",
+        url: normalizeServerUrl(server.url),
+      }))
+      .filter((server) => server.url !== "");
     const activeId =
       typeof parsed.activeId === "string" && normalized.some((server) => server.id === parsed.activeId)
         ? parsed.activeId

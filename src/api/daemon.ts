@@ -1,5 +1,5 @@
 import type { DescMessage, DescMethodBiDiStreaming } from "@bufbuild/protobuf";
-import type { Client, Transport } from "@connectrpc/connect";
+import type { Client } from "@connectrpc/connect";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createGrpcWebTransport } from "@connectrpc/connect-web";
 
@@ -57,11 +57,14 @@ export interface LogEntry {
   id: number;
   level: LogLevel;
   message: string;
+  receivedAt: number | null;
 }
 
 export interface LogsData {
   entries: LogEntry[];
   defaultLevel: LogLevel | null;
+  defaultLevelResolved: boolean;
+  startedAt: number | null;
 }
 
 export interface ConnectionRow {
@@ -113,8 +116,7 @@ const SUBSCRIPTION_INTERVAL = 1_000_000_000n;
 export class DaemonApi {
   readonly config: Server;
   readonly client: Client<typeof StartedService>;
-  private readonly bidirectionalTransport: Transport | undefined;
-  private readonly language: string;
+  private language: string;
 
   readonly serviceStatus: StreamStore<ServiceStatusData>;
   readonly status: StreamStore<StatusData>;
@@ -130,27 +132,41 @@ export class DaemonApi {
 
   private logSequence = 0;
   private versionCache: ServerInfo | null = null;
+  private versionPromise: Promise<ServerInfo> | null = null;
+  private disposalController = new AbortController();
 
-  constructor(config: Server, language: string, transport?: Transport) {
+  constructor(config: Server, language = "") {
     this.config = config;
     this.language = language;
-    this.bidirectionalTransport = transport ? withLanguageHeader(transport, language) : undefined;
     this.client = createClient(
       StartedService,
-      this.bidirectionalTransport ??
-        createGrpcWebTransport({
-          baseUrl: serverConnectUrl(config.url),
-          interceptors: [
-            (next) => (request) => {
-              request.header.set("Accept-Language", language);
-              if (config.secret) {
-                request.header.set("Authorization", `Bearer ${config.secret}`);
+      createGrpcWebTransport({
+        baseUrl: serverConnectUrl(config.url),
+        interceptors: [
+          (next) => async (request) => {
+            if (this.language) {
+              request.header.set("Accept-Language", this.language);
+            }
+            if (config.secret) {
+              request.header.set("Authorization", `Bearer ${config.secret}`);
+            }
+            if (!request.stream) {
+              const { signal, cleanup } = linkAbortSignals(
+                this.disposalController.signal,
+                request.signal,
+              );
+              try {
+                return await next({ ...request, signal });
+              } finally {
+                cleanup();
               }
-              return next(request);
-            },
-          ],
-        }),
+            }
+            return next(request);
+          },
+        ],
+      }),
     );
+
     this.serviceStatus = new StreamStore<ServiceStatusData>(
       () => ({ status: null }),
       async ({ signal, update }) => {
@@ -201,40 +217,90 @@ export class DaemonApi {
     );
 
     this.logs = new StreamStore<LogsData>(
-      () => ({ entries: [], defaultLevel: null }),
-      async ({ signal, update }) => {
-
+      () => ({ entries: [], defaultLevel: null, defaultLevelResolved: false, startedAt: null }),
+      async ({ signal, update, patch }) => {
         let levelFetched = false;
-        const fetchDefaultLevel = () => {
-          const statusType = this.serviceStatus.getSnapshot().data.status?.status;
-          if (
-            levelFetched ||
-            (statusType !== ServiceStatus_Type.STARTING &&
-              statusType !== ServiceStatus_Type.STARTED)
-          ) {
+        let startedAtFetched = false;
+        let metadataGeneration = 0;
+        let hasReceivedMessage = false;
+        const attemptController = new AbortController();
+        const { signal: metadataSignal, cleanup: cleanupMetadataSignal } = linkAbortSignals(
+          signal,
+          attemptController.signal,
+        );
+        // Fetch metadata in parallel via patch() so the default log level arrives without
+        // flickering or prematurely marking a failing log stream as active.
+        const fetchLogMetadata = () => {
+          if (metadataSignal.aborted) {
             return;
           }
-          levelFetched = true;
-          void this.client.getDefaultLogLevel({}, { signal }).then(
-            (defaultLevel) => update((data) => ({ ...data, defaultLevel: defaultLevel.level })),
-            () => {
-              levelFetched = false;
-            },
-          );
+          const statusType = this.serviceStatus.getSnapshot().data.status?.status;
+          if (
+            statusType !== ServiceStatus_Type.STARTING &&
+            statusType !== ServiceStatus_Type.STARTED
+          ) {
+            patch((data) =>
+              data.defaultLevelResolved ? data : { ...data, defaultLevelResolved: true },
+            );
+            return;
+          }
+          const generation = metadataGeneration;
+          if (!levelFetched) {
+            levelFetched = true;
+            void this.client.getDefaultLogLevel({}, { signal: metadataSignal }).then(
+              (defaultLevel) => {
+                if (!metadataSignal.aborted && generation === metadataGeneration) {
+                  patch((data) => ({
+                    ...data,
+                    defaultLevel: defaultLevel.level,
+                    defaultLevelResolved: true,
+                  }));
+                }
+              },
+              () => {
+                if (!metadataSignal.aborted && generation === metadataGeneration) {
+                  levelFetched = false;
+                  patch((data) =>
+                    data.defaultLevelResolved ? data : { ...data, defaultLevelResolved: true },
+                  );
+                }
+              },
+            );
+          }
+          if (!startedAtFetched) {
+            startedAtFetched = true;
+            void this.client.getStartedAt({}, { signal: metadataSignal }).then(
+              (startedAtResponse) => {
+                if (metadataSignal.aborted || generation !== metadataGeneration) {
+                  return;
+                }
+                const value = Number(startedAtResponse.startedAt);
+                if (Number.isFinite(value) && value > 0) {
+                  patch((data) => ({ ...data, startedAt: value }));
+                } else {
+                  startedAtFetched = false;
+                }
+              },
+              () => {
+                if (!metadataSignal.aborted && generation === metadataGeneration) {
+                  startedAtFetched = false;
+                }
+              },
+            );
+          }
         };
-        const unsubscribeStatus = this.serviceStatus.subscribe(fetchDefaultLevel);
+        fetchLogMetadata();
+        const unsubscribeStatus = this.serviceStatus.subscribe(fetchLogMetadata);
         try {
           for await (const message of this.client.subscribeLog({}, { signal })) {
-            if (message.reset) {
-              levelFetched = false;
-              fetchDefaultLevel();
-            }
+            const receivedAt = message.reset ? null : Date.now();
             update((data) => {
               let entries = message.reset ? [] : data.entries;
               const appended = message.messages.map((logMessage) => ({
                 id: this.logSequence++,
                 level: logMessage.level,
                 message: logMessage.message,
+                receivedAt,
               }));
               entries = entries.concat(appended);
               if (entries.length > LOG_MAX_ENTRIES) {
@@ -242,8 +308,19 @@ export class DaemonApi {
               }
               return { ...data, entries };
             });
+            // SubscribeLog always sends reset=true on its initial snapshot; only re-fetch
+            // metadata on subsequent resets (log clear or daemon restart).
+            if (hasReceivedMessage && message.reset) {
+              metadataGeneration += 1;
+              levelFetched = false;
+              startedAtFetched = false;
+              fetchLogMetadata();
+            }
+            hasReceivedMessage = true;
           }
         } finally {
+          attemptController.abort();
+          cleanupMetadataSignal();
           unsubscribeStatus();
         }
       },
@@ -342,13 +419,7 @@ export class DaemonApi {
     this.usbip = new StreamStore<UsbipData>(
       () => ({ servers: [], loaded: false }),
       async ({ signal, update }) => {
-        const { apiVersion } = await this.serverInfo();
-        if (apiVersion < MIN_API_VERSION.usbip) {
-          throw new ConnectError(
-            `requires server API version ${MIN_API_VERSION.usbip}`,
-            Code.Unimplemented,
-          );
-        }
+        await this.requireApiVersion(MIN_API_VERSION.usbip);
         for await (const message of this.client.subscribeUSBIPServerStatus({}, { signal })) {
           update(() => ({ servers: message.servers, loaded: true }));
         }
@@ -378,17 +449,23 @@ export class DaemonApi {
     );
   }
 
+  setLanguage(language: string): void {
+    this.language = language;
+  }
+
+  dispose(): void {
+    this.versionPromise = null;
+    const controller = this.disposalController;
+    // Rotate the controller so React StrictMode's simulated unmount/remount leaves this instance usable.
+    this.disposalController = new AbortController();
+    controller.abort();
+  }
+
   openBidirectionalStream<I extends DescMessage, O extends DescMessage>(
     method: DescMethodBiDiStreaming<I, O>,
     handlers: BidirectionalStreamHandlers<O>,
   ): BidirectionalStream<I> {
-    return openBidirectionalStream(
-      this.config,
-      this.language,
-      method,
-      handlers,
-      this.bidirectionalTransport,
-    );
+    return openBidirectionalStream(this.config, this.language, method, handlers);
   }
 
   retryNow(): void {
@@ -415,42 +492,91 @@ export class DaemonApi {
     this.outbounds.reconnectNow();
     this.tailscale.reconnectNow();
     this.usbip.reconnectNow();
+    this.openConnect.reconnectNow();
+    this.openVPN.reconnectNow();
   }
 
-  async urlTest(outboundTag: string): Promise<void> {
-    await this.client.uRLTest({ outboundTag });
+  private async withUnarySignal<T>(
+    signal: AbortSignal | undefined,
+    run: (combinedSignal: AbortSignal) => Promise<T>,
+  ): Promise<T> {
+    const { signal: combined, cleanup } = linkAbortSignals(this.disposalController.signal, signal);
+    try {
+      return await run(combined);
+    } finally {
+      cleanup();
+    }
   }
 
-  async selectOutbound(groupTag: string, outboundTag: string): Promise<void> {
-    await this.client.selectOutbound({ groupTag, outboundTag });
+  async urlTest(outboundTag: string, signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.uRLTest({ outboundTag }, { signal: combined }),
+    );
   }
 
-  async setGroupExpand(groupTag: string, isExpand: boolean): Promise<void> {
-    await this.client.setGroupExpand({ groupTag, isExpand });
+  async selectOutbound(groupTag: string, outboundTag: string, signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.selectOutbound({ groupTag, outboundTag }, { signal: combined }),
+    );
   }
 
-  async setClashMode(mode: string): Promise<void> {
-    await this.client.setClashMode({ mode });
+  async setGroupExpand(groupTag: string, isExpand: boolean, signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.setGroupExpand({ groupTag, isExpand }, { signal: combined }),
+    );
   }
 
-  async closeConnection(id: string): Promise<void> {
-    await this.client.closeConnection({ id });
+  async setClashMode(mode: string, signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.setClashMode({ mode }, { signal: combined }),
+    );
   }
 
-  async closeAllConnections(): Promise<void> {
-    await this.client.closeAllConnections({});
+  async closeConnection(id: string, signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.closeConnection({ id }, { signal: combined }),
+    );
   }
 
-  async clearLogs(): Promise<void> {
-    await this.client.clearLogs({});
+  async closeAllConnections(signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.closeAllConnections({}, { signal: combined }),
+    );
+  }
+
+  async clearLogs(signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.clearLogs({}, { signal: combined }),
+    );
   }
 
   async serverInfo(): Promise<ServerInfo> {
-    if (!this.versionCache) {
-      const response = await this.client.getVersion({});
-      this.versionCache = { version: response.version, apiVersion: response.apiVersion };
+    if (this.versionCache) {
+      return this.versionCache;
     }
-    return this.versionCache;
+    if (!this.versionPromise) {
+      const signal = this.disposalController.signal;
+      const promise = this.client
+        .getVersion({}, { signal })
+        .then((response) => {
+          const info = { version: response.version, apiVersion: response.apiVersion };
+          if (!signal.aborted) {
+            this.versionCache = info;
+          }
+          if (this.versionPromise === promise) {
+            this.versionPromise = null;
+          }
+          return info;
+        })
+        .catch((error: unknown) => {
+          if (this.versionPromise === promise) {
+            this.versionPromise = null;
+          }
+          throw error;
+        });
+      this.versionPromise = promise;
+    }
+    return this.versionPromise;
   }
 
   private async requireApiVersion(min: number): Promise<void> {
@@ -460,36 +586,66 @@ export class DaemonApi {
     }
   }
 
-  async getStartedAt(): Promise<number> {
-    const response = await this.client.getStartedAt({});
+  async getStartedAt(signal?: AbortSignal): Promise<number> {
+    const response = await this.withUnarySignal(signal, (combined) =>
+      this.client.getStartedAt({}, { signal: combined }),
+    );
     return Number(response.startedAt);
   }
 
-  async getDeprecatedWarnings(): Promise<DeprecatedWarning[]> {
-    const response = await this.client.getDeprecatedWarnings({});
+  async getDeprecatedWarnings(signal?: AbortSignal): Promise<DeprecatedWarning[]> {
+    const response = await this.withUnarySignal(signal, (combined) =>
+      this.client.getDeprecatedWarnings({}, { signal: combined }),
+    );
     return response.warnings;
   }
 
-  async setTailscaleExitNode(endpointTag: string, stableID: string): Promise<void> {
-    await this.client.setTailscaleExitNode({ endpointTag, stableID });
+  async setTailscaleExitNode(
+    endpointTag: string,
+    stableID: string,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.setTailscaleExitNode({ endpointTag, stableID }, { signal: combined }),
+    );
   }
 
-  async tailscaleLogout(endpointTag: string): Promise<void> {
-    await this.client.tailscaleLogout({ endpointTag });
+  async tailscaleLogout(endpointTag: string, signal?: AbortSignal): Promise<void> {
+    await this.withUnarySignal(signal, (combined) =>
+      this.client.tailscaleLogout({ endpointTag }, { signal: combined }),
+    );
   }
 }
 
-function withLanguageHeader(transport: Transport, language: string): Transport {
-  const addLanguage = (header: HeadersInit | undefined) => {
-    const result = new Headers(header);
-    result.set("Accept-Language", language);
-    return result;
-  };
+function linkAbortSignals(
+  primary: AbortSignal,
+  secondary?: AbortSignal,
+): { signal: AbortSignal; cleanup: () => void } {
+  if (!secondary || secondary === primary) {
+    return { signal: primary, cleanup: () => {} };
+  }
+  if (typeof AbortSignal.any === "function") {
+    return { signal: AbortSignal.any([primary, secondary]), cleanup: () => {} };
+  }
+  const controller = new AbortController();
+  if (primary.aborted) {
+    controller.abort(primary.reason);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  if (secondary.aborted) {
+    controller.abort(secondary.reason);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const onPrimaryAbort = () => controller.abort(primary.reason);
+  const onSecondaryAbort = () => controller.abort(secondary.reason);
+  primary.addEventListener("abort", onPrimaryAbort, { once: true });
+  secondary.addEventListener("abort", onSecondaryAbort, { once: true });
   return {
-    unary: (method, signal, timeoutMs, header, input, contextValues) =>
-      transport.unary(method, signal, timeoutMs, addLanguage(header), input, contextValues),
-    stream: (method, signal, timeoutMs, header, input, contextValues) =>
-      transport.stream(method, signal, timeoutMs, addLanguage(header), input, contextValues),
+    signal: controller.signal,
+    cleanup: () => {
+      primary.removeEventListener("abort", onPrimaryAbort);
+      secondary.removeEventListener("abort", onSecondaryAbort);
+    },
   };
 }
 

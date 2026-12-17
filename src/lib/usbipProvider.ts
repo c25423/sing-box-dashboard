@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { BidirectionalStream, GrpcStatus } from "../api/bidirectional";
 import type { DaemonApi } from "../api/daemon";
@@ -43,6 +43,16 @@ function deviceLabel(device: USBDevice): string {
   return device.productName || formatVidPid(device.vendorId, device.productId);
 }
 
+function usbDeviceIdentity(device: USBDevice): UsbDeviceIdentity {
+  return {
+    vendorId: device.vendorId,
+    productId: device.productId,
+    serialNumber: device.serialNumber,
+    manufacturerName: device.manufacturerName,
+    productName: device.productName,
+  };
+}
+
 function usbDevicesMatch(a: UsbDeviceIdentity, b: UsbDeviceIdentity): boolean {
   if (a.vendorId !== b.vendorId || a.productId !== b.productId) {
     return false;
@@ -63,6 +73,7 @@ export class UsbipProviderSession {
   private stream: BidirectionalStream<typeof USBProviderMessageSchema>;
   private nextDeviceId = 1;
   private usbDevices = new Map<string, USBDevice>();
+  private deviceIdentities = new Map<string, UsbDeviceIdentity>();
   private reconnectIntents: UsbDeviceIdentity[] = [];
   private detachedBusIdTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private listeningToUsbEvents = false;
@@ -125,16 +136,33 @@ export class UsbipProviderSession {
     if (this.exactDeviceIdForUsbDevice(device)) {
       return;
     }
+    const label = deviceLabel(device);
+    for (const [existingId, existingEntry] of this.devices) {
+      if (existingEntry.state !== "error") {
+        continue;
+      }
+      const identity = this.deviceIdentities.get(existingId);
+      const matches = identity
+        ? usbDevicesMatch(identity, device)
+        : existingEntry.vendorId === device.vendorId &&
+          existingEntry.productId === device.productId &&
+          existingEntry.label === label;
+      if (matches) {
+        this.devices.delete(existingId);
+        this.deviceIdentities.delete(existingId);
+      }
+    }
     const deviceId = `dev-${this.nextDeviceId++}`;
     const entry: ProvidedDevice = {
       deviceId,
-      label: deviceLabel(device),
+      label,
       vendorId: device.vendorId,
       productId: device.productId,
       state: "attaching",
     };
     this.devices.set(deviceId, entry);
     this.usbDevices.set(deviceId, device);
+    this.deviceIdentities.set(deviceId, usbDeviceIdentity(device));
     this.onUpdate();
     try {
       await device.open();
@@ -153,13 +181,13 @@ export class UsbipProviderSession {
         },
       });
     } catch (error) {
-      const current = this.devices.get(deviceId) === entry;
       await releaseDevice(device);
-      if (!current) {
+      if (this.closed || this.devices.get(deviceId) !== entry) {
         return;
       }
       this.devices.delete(deviceId);
       this.usbDevices.delete(deviceId);
+      this.deviceIdentities.delete(deviceId);
       this.onUpdate();
       throw error;
     }
@@ -182,6 +210,7 @@ export class UsbipProviderSession {
     this.stream.close();
     this.releaseAllUsbDevices();
     this.devices.clear();
+    this.deviceIdentities.clear();
     this.clearDetachedBusIds();
   }
 
@@ -202,13 +231,7 @@ export class UsbipProviderSession {
       return;
     }
     if (options.rememberReconnect && device) {
-      this.reconnectIntents.push({
-        vendorId: device.vendorId,
-        productId: device.productId,
-        serialNumber: device.serialNumber,
-        manufacturerName: device.manufacturerName,
-        productName: device.productName,
-      });
+      this.reconnectIntents.push(usbDeviceIdentity(device));
     }
     const busId = entry?.busId;
     if (busId) {
@@ -224,6 +247,10 @@ export class UsbipProviderSession {
     }
     this.devices.delete(deviceId);
     this.usbDevices.delete(deviceId);
+    this.deviceIdentities.delete(deviceId);
+    if (this.closed && ![...this.devices.values()].some((item) => item.state === "error")) {
+      this.endError = null;
+    }
     this.onUpdate();
     if (device) {
       await releaseDevice(device);
@@ -310,6 +337,11 @@ export class UsbipProviderSession {
         break;
       case "error": {
         const failure = message.message.value;
+        const device = this.usbDevices.get(failure.deviceId);
+        if (device) {
+          this.usbDevices.delete(failure.deviceId);
+          void releaseDevice(device);
+        }
         const entry = this.devices.get(failure.deviceId);
         if (entry) {
           entry.state = "error";
@@ -442,33 +474,75 @@ export interface UsbipProvider {
   detach: (deviceId: string) => void;
 }
 
+interface UsbipSnapshot {
+  scopeApi: DaemonApi | null;
+  scopeTag: string;
+  devices: ProvidedDevice[];
+  endError: string | null;
+  reconnectPending: boolean;
+  detachedBusIds: string[];
+}
+
+const EMPTY_USBIP_SNAPSHOT: UsbipSnapshot = {
+  scopeApi: null,
+  scopeTag: "",
+  devices: [],
+  endError: null,
+  reconnectPending: false,
+  detachedBusIds: [],
+};
+
 export function useUsbipProvider(api: DaemonApi, serverTag: string): UsbipProvider {
   const status = webusbStatus();
   const { t } = useI18n();
   const sessionRef = useRef<UsbipProviderSession | null>(null);
-  const [, forceUpdate] = useReducer((n: number) => n + 1, 0);
+  const activeScopeRef = useRef<{ api: DaemonApi; serverTag: string } | null>(null);
+  const [snapshot, setSnapshot] = useState<UsbipSnapshot>(EMPTY_USBIP_SNAPSHOT);
 
   const translateRef = useLatestRef(t);
 
   useEffect(() => {
+    const scope = { api, serverTag };
+    activeScopeRef.current = scope;
     return () => {
+      if (activeScopeRef.current === scope) {
+        activeScopeRef.current = null;
+      }
       sessionRef.current?.close();
       sessionRef.current = null;
     };
   }, [api, serverTag]);
+
+  const syncSnapshot = () => {
+    const activeSession = sessionRef.current;
+    if (!activeSession) {
+      return;
+    }
+    setSnapshot({
+      scopeApi: api,
+      scopeTag: serverTag,
+      devices: [...activeSession.devices.values()].map((device) => ({ ...device })),
+      endError: activeSession.endError,
+      reconnectPending: activeSession.reconnectPending(),
+      detachedBusIds: activeSession.recentlyDetachedBusIds(),
+    });
+  };
 
   const ensureSession = (): UsbipProviderSession => {
     if (!sessionRef.current || sessionRef.current.closed) {
       sessionRef.current = new UsbipProviderSession(
         api,
         serverTag,
-        forceUpdate,
+        syncSnapshot,
         showError,
         (key, params) => translateRef.current(key, params),
       );
     }
     return sessionRef.current;
   };
+
+  const activeSnapshot =
+    snapshot.scopeApi === api && snapshot.scopeTag === serverTag ? snapshot : EMPTY_USBIP_SNAPSHOT;
 
   const listPermitted = async (): Promise<PermittedDevice[]> => {
     if (!status.available) {
@@ -505,11 +579,19 @@ export function useUsbipProvider(api: DaemonApi, serverTag: string): UsbipProvid
     if (!status.available) {
       return;
     }
+    const scope = activeScopeRef.current;
+    if (!scope || scope.api !== api || scope.serverTag !== serverTag) {
+      return;
+    }
     await ensureSession().attach(device);
   };
 
   const connectNew = async (): Promise<void> => {
     if (!status.available) {
+      return;
+    }
+    const scope = activeScopeRef.current;
+    if (!scope || scope.api !== api || scope.serverTag !== serverTag) {
       return;
     }
     let device: USBDevice;
@@ -518,20 +600,23 @@ export function useUsbipProvider(api: DaemonApi, serverTag: string): UsbipProvid
     } catch {
       return;
     }
+    if (activeScopeRef.current !== scope) {
+      return;
+    }
     await ensureSession().attach(device);
   };
 
-  const detach = (deviceId: string) => {
+  const detach = useCallback((deviceId: string) => {
     void sessionRef.current?.detach(deviceId);
-  };
+  }, []);
 
   return {
     available: status.available,
     reason: status.available ? undefined : status.reason,
-    devices: sessionRef.current ? [...sessionRef.current.devices.values()] : [],
-    endError: sessionRef.current?.endError ?? null,
-    reconnectPending: sessionRef.current?.reconnectPending() ?? false,
-    detachedBusIds: sessionRef.current?.recentlyDetachedBusIds() ?? [],
+    devices: activeSnapshot.devices,
+    endError: activeSnapshot.endError,
+    reconnectPending: activeSnapshot.reconnectPending,
+    detachedBusIds: activeSnapshot.detachedBusIds,
     listPermitted,
     attachPermitted,
     connectNew,

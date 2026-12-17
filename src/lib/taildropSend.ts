@@ -1,7 +1,6 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 import type { DaemonApi } from "../api/daemon";
-import type { DesktopHost, DesktopTaildropFile } from "../app/desktop";
 import { StartedService } from "../gen/daemon/started_service_pb";
 import { TAILDROP_CHUNK_SIZE } from "./taildrop";
 
@@ -34,7 +33,6 @@ const sessions: Session[] = [];
 const listeners = new Set<() => void>();
 let snapshot: TaildropSendSessionState[] = [];
 let sequence = 0;
-let subscribedHost: DesktopHost | null = null;
 
 function publish() {
   snapshot = sessions.map((session) => session.state);
@@ -135,12 +133,24 @@ export function useTaildropSendSessions(
   endpointTag: string,
 ): TaildropSendSessionState[] {
   const all = useSyncExternalStore(subscribe, getSnapshot);
-  return all.filter((session) => session.api === api && session.endpointTag === endpointTag);
+  return useMemo(
+    () => all.filter((session) => session.api === api && session.endpointTag === endpointTag),
+    [all, api, endpointTag],
+  );
 }
 
 export function useTaildropSendFailures(api: DaemonApi): TaildropSendSessionState[] {
   const all = useSyncExternalStore(subscribe, getSnapshot);
-  return all.filter((session) => session.api === api && session.error !== "");
+  return useMemo(() => all.filter((session) => session.api === api && session.error !== ""), [all, api]);
+}
+
+function removeSession(id: number): boolean {
+  const index = sessions.findIndex((session) => session.state.id === id);
+  if (index < 0) {
+    return false;
+  }
+  sessions.splice(index, 1);
+  return true;
 }
 
 export function dismissTaildropSend(id: number): void {
@@ -154,20 +164,83 @@ export function dismissTaildropSend(id: number): void {
   publish();
 }
 
+export function cancelTaildropSendsForApi(api: DaemonApi): void {
+  let removed = false;
+  for (let index = sessions.length - 1; index >= 0; index -= 1) {
+    if (sessions[index].state.api === api) {
+      const [session] = sessions.splice(index, 1);
+      session.cancel();
+      removed = true;
+    }
+  }
+  if (removed) {
+    publish();
+  }
+}
+
+function combineAbortSignals(...signals: (AbortSignal | undefined)[]): {
+  signal: AbortSignal;
+  dispose: () => void;
+} {
+  const active = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function") {
+    return { signal: AbortSignal.any(active), dispose: () => {} };
+  }
+  const fallback = new AbortController();
+  const removers: (() => void)[] = [];
+  const dispose = () => {
+    for (const remove of removers) {
+      remove();
+    }
+    removers.length = 0;
+  };
+  for (const signal of active) {
+    if (signal.aborted) {
+      dispose();
+      fallback.abort(signal.reason);
+      return { signal: fallback.signal, dispose: () => {} };
+    }
+    const onAbort = () => {
+      dispose();
+      fallback.abort(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    removers.push(() => signal.removeEventListener("abort", onAbort));
+  }
+  return { signal: fallback.signal, dispose };
+}
+
 export function startTaildropSend(
   api: DaemonApi,
   endpointTag: string,
   peerStableID: string,
   peerName: string,
   files: File[],
+  externalSignal?: AbortSignal,
 ): void {
-  if (files.length === 0) {
+  if (files.length === 0 || externalSignal?.aborted) {
     return;
   }
   const session = createSession(api, endpointTag, peerName, files);
   const id = session.state.id;
+  const controller = new AbortController();
+  const { signal, dispose: disposeCombinedSignal } = combineAbortSignals(
+    controller.signal,
+    externalSignal,
+  );
 
   let stopped = false;
+  let cleanedUp = false;
+  let onAbort = () => {};
+  const cleanup = () => {
+    if (cleanedUp) {
+      return;
+    }
+    cleanedUp = true;
+    signal.removeEventListener("abort", onAbort);
+    disposeCombinedSignal();
+  };
+
   let received = 0;
   let pushed = 0;
   let resume: (() => void) | null = null;
@@ -213,6 +286,7 @@ export function startTaildropSend(
         return;
       }
       stopped = true;
+      cleanup();
       wake();
       let message = "";
       if (status) {
@@ -224,14 +298,28 @@ export function startTaildropSend(
     },
   });
 
-  session.cancel = () => {
+  const cancelSession = () => {
     if (stopped) {
       return;
     }
     stopped = true;
+    cleanup();
+    controller.abort();
     wake();
     stream.close();
   };
+
+  onAbort = () => {
+    cancelSession();
+    if (removeSession(id)) {
+      publish();
+    }
+  };
+
+  session.cancel = cancelSession;
+  if (!stopped) {
+    signal.addEventListener("abort", onAbort, { once: true });
+  }
 
   stream.send({
     message: {
@@ -249,15 +337,15 @@ export function startTaildropSend(
       for (const file of files) {
         let offset = 0;
         while (offset < file.size) {
-          while (!stopped && pushed - received >= SEND_WINDOW) {
+          while (!stopped && !signal.aborted && pushed - received >= SEND_WINDOW) {
             await waitForWindow();
           }
-          if (stopped) {
+          if (stopped || signal.aborted) {
             return;
           }
           const end = Math.min(offset + TAILDROP_CHUNK_SIZE, file.size);
           const data = new Uint8Array(await file.slice(offset, end).arrayBuffer());
-          if (stopped) {
+          if (stopped || signal.aborted) {
             return;
           }
           stream.send({ message: { case: "chunk", value: { data } } });
@@ -272,37 +360,11 @@ export function startTaildropSend(
     } catch (readError) {
       if (!stopped) {
         stopped = true;
+        cleanup();
         wake();
         stream.close();
         finishSession(id, String(readError));
       }
     }
   })();
-}
-
-export function startDesktopTaildropSend(
-  api: DaemonApi,
-  host: DesktopHost,
-  endpointTag: string,
-  peerStableID: string,
-  peerName: string,
-  files: DesktopTaildropFile[],
-): void {
-  if (files.length === 0) {
-    return;
-  }
-  if (subscribedHost !== host) {
-    subscribedHost = host;
-    host.taildrop.onSendEvent((event) => {
-      if (event.type === "progress") {
-        applyProgress(event.sessionID, event.fileIndex, event.sentBytes, event.fileCompleted);
-      } else {
-        finishSession(event.sessionID, failureMessage(event.code, event.error));
-      }
-    });
-  }
-  const session = createSession(api, endpointTag, peerName, files);
-  const id = session.state.id;
-  session.cancel = () => host.taildrop.cancelSend(id);
-  host.taildrop.startSend(id, { endpointTag, peerStableID, files });
 }

@@ -284,4 +284,259 @@ describe("StreamStore", () => {
     expect(store.getSnapshot().data).toEqual([2]);
     unsubscribe();
   });
+
+  it("tracks reconnecting during error-phase retryNow and clears it on active, error backoff, and stop", async () => {
+    let calls = 0;
+    let resolveAttempt: (() => void) | null = null;
+    let rejectAttempt: ((error: Error) => void) | null = null;
+    let emitUpdate: ((value: number) => void) | null = null;
+    const store = new StreamStore<number>(
+      () => 0,
+      ({ update }) => {
+        calls += 1;
+        emitUpdate = (value) => update(() => value);
+        return new Promise((resolve, reject) => {
+          resolveAttempt = resolve;
+          rejectAttempt = reject;
+        });
+      },
+    );
+
+    expect(store.getSnapshot().reconnecting).toBe(false);
+    const unsubscribe = store.subscribe(() => {});
+    expect(store.getSnapshot()).toMatchObject({ phase: "connecting", reconnecting: false });
+
+    rejectAttempt!(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({
+      phase: "error",
+      error: "offline",
+      reconnecting: false,
+    });
+
+    store.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(2);
+    expect(store.getSnapshot()).toMatchObject({
+      phase: "error",
+      error: "offline",
+      reconnecting: true,
+    });
+
+    // Clean stream close without an update clears reconnecting during backoff sleep.
+    resolveAttempt!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({ phase: "error", reconnecting: false });
+
+    // Manual retry again -> active clears reconnecting.
+    store.retryNow();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(3);
+    expect(store.getSnapshot()).toMatchObject({ phase: "error", reconnecting: true });
+
+    emitUpdate!(42);
+    expect(store.getSnapshot()).toMatchObject({ phase: "active", reconnecting: false, data: 42 });
+
+    // Back into error, trigger reconnectNow, then unsubscribe (stop) clears reconnecting.
+    rejectAttempt!(new Error("dropped"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({ phase: "error", reconnecting: false });
+
+    store.reconnectNow();
+    expect(calls).toBe(4);
+    expect(store.getSnapshot()).toMatchObject({ phase: "error", reconnecting: true });
+
+    unsubscribe();
+    expect(store.getSnapshot().reconnecting).toBe(false);
+  });
+
+  it("sets reconnecting on reconnectNow after a terminal error and clears it when the attempt fails", async () => {
+    let calls = 0;
+    let rejectCurrent: ((error: Error) => void) | null = null;
+    const store = new StreamStore<null>(
+      () => null,
+      () => {
+        calls += 1;
+        return new Promise((_, reject) => {
+          rejectCurrent = reject;
+        });
+      },
+    );
+    const unsubscribe = store.subscribe(() => {});
+
+    rejectCurrent!(new ConnectError("bad secret", Code.Unauthenticated));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({
+      phase: "error",
+      errorCode: Code.Unauthenticated,
+      reconnecting: false,
+    });
+
+    store.reconnectNow();
+    expect(calls).toBe(2);
+    expect(store.getSnapshot()).toMatchObject({ phase: "error", reconnecting: true });
+
+    rejectCurrent!(new ConnectError("still bad", Code.Unauthenticated));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({
+      phase: "error",
+      error: "still bad",
+      reconnecting: false,
+    });
+    unsubscribe();
+  });
+
+  it("ignores stale update() calls from aborted streams after reconnectNow() and stop()", async () => {
+    const updaters: ((updater: (data: number[]) => number[]) => void)[] = [];
+    const store = new StreamStore<number[]>(
+      () => [],
+      ({ update }) => {
+        updaters.push(update);
+        return new Promise(() => {});
+      },
+      true,
+    );
+
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+    expect(updaters).toHaveLength(1);
+
+    updaters[0](() => [1]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({ phase: "active", reconnecting: false, data: [1] });
+    listener.mockClear();
+
+    // reconnectNow() aborts stream 0 and resets data while stream 1 connects.
+    store.reconnectNow();
+    expect(updaters).toHaveLength(2);
+    expect(store.getSnapshot()).toMatchObject({ phase: "connecting", reconnecting: true, data: [] });
+
+    // A stale update from aborted stream 0 must not clobber reconnecting or reset data.
+    updaters[0]((data) => data.concat(999));
+    expect(store.getSnapshot()).toMatchObject({ phase: "connecting", reconnecting: true, data: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({ phase: "connecting", reconnecting: true, data: [] });
+
+    // Unsubscribing stops stream 1; a late update from stream 1 is also ignored.
+    unsubscribe();
+    listener.mockClear();
+    expect(store.getSnapshot()).toMatchObject({ phase: "connecting", reconnecting: false, data: [] });
+
+    updaters[1]((data) => data.concat(888));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.getSnapshot()).toMatchObject({ phase: "connecting", reconnecting: false, data: [] });
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("ignores retryNow when there are no subscribers or the stream is active", async () => {
+    let calls = 0;
+    let rejectCurrent: ((error: Error) => void) | null = null;
+    const store = new StreamStore<number>(
+      () => 0,
+      ({ update }) => {
+        calls += 1;
+        update(() => calls);
+        return new Promise((_, reject) => {
+          rejectCurrent = reject;
+        });
+      },
+    );
+
+    // Calling retryNow before any subscriber must not leak skipBackoff.
+    store.retryNow();
+
+    const unsubscribe = store.subscribe(() => {});
+    expect(calls).toBe(1);
+    expect(store.getSnapshot().phase).toBe("active");
+
+    // Calling retryNow while active must not skip the backoff on a later failure.
+    store.retryNow();
+    rejectCurrent!(new Error("dropped"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+    expect(store.getSnapshot().phase).toBe("error");
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toBe(2);
+    unsubscribe();
+  });
+
+  it("resets skipBackoff once data flows after retryNow during connecting", async () => {
+    let calls = 0;
+    let emitUpdate: ((value: number) => void) | null = null;
+    let rejectCurrent: ((error: Error) => void) | null = null;
+    const store = new StreamStore<number>(
+      () => 0,
+      ({ update }) => {
+        calls += 1;
+        emitUpdate = (value) => update(() => value);
+        return new Promise((_, reject) => {
+          rejectCurrent = reject;
+        });
+      },
+    );
+
+    const unsubscribe = store.subscribe(() => {});
+    expect(calls).toBe(1);
+    expect(store.getSnapshot().phase).toBe("connecting");
+
+    // retryNow arrives while connecting (setting skipBackoff), then data arrives.
+    store.retryNow();
+    emitUpdate!(1);
+    expect(store.getSnapshot().phase).toBe("active");
+
+    // A later failure must back off normally instead of skipping backoff.
+    rejectCurrent!(new Error("lost later"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(999);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toBe(2);
+    unsubscribe();
+  });
+
+  it("patch updates data without activating the stream or resetting backoff", async () => {
+    let calls = 0;
+    let emitPatch: ((value: number) => void) | null = null;
+    let rejectCurrent: ((error: Error) => void) | null = null;
+    const store = new StreamStore<number>(
+      () => 0,
+      ({ patch }) => {
+        calls += 1;
+        emitPatch = (value) => patch(() => value);
+        return new Promise((_, reject) => {
+          rejectCurrent = reject;
+        });
+      },
+    );
+
+    const unsubscribe = store.subscribe(() => {});
+    expect(calls).toBe(1);
+    expect(store.getSnapshot().phase).toBe("connecting");
+
+    emitPatch!(42);
+    expect(store.getSnapshot().data).toBe(42);
+    expect(store.getSnapshot().phase).toBe("connecting");
+
+    // First failure -> 1s backoff.
+    rejectCurrent!(new Error("stream failed"));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toBe(2);
+
+    // Patching metadata during retry must not reset backoff attempt to 1s.
+    emitPatch!(43);
+    expect(store.getSnapshot().data).toBe(43);
+    expect(store.getSnapshot().phase).toBe("error");
+
+    rejectCurrent!(new Error("stream failed again"));
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(calls).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toBe(3);
+    unsubscribe();
+  });
 });

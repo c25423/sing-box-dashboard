@@ -1,3 +1,5 @@
+import { Code } from "@connectrpc/connect";
+
 export type ConnectionDiagnosis =
   | "offline"
   | "cors-blocked"
@@ -13,8 +15,15 @@ export function isOpaqueNetworkError(message: string): boolean {
   );
 }
 
-export function isUnknownServiceError(message: string): boolean {
-  return message.includes("unimplemented") && message.includes("StartedService");
+export function isUnknownServiceError(message: string, errorCode?: Code): boolean {
+  if (!message.includes("StartedService")) {
+    return false;
+  }
+  if (errorCode === Code.Unimplemented) {
+    return true;
+  }
+  const lower = message.toLowerCase();
+  return lower.includes("unimplemented") || lower.includes("unknown service");
 }
 
 export function guessApiBaseUrl(href: string): string | null {

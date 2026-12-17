@@ -6,7 +6,7 @@ export default {
     "stylelint-config-recess-order",
   ],
   plugins: ["stylelint-declaration-strict-value"],
-  ignoreFiles: ["dist/**", "src/gen/**", "vendor/**"],
+  ignoreFiles: ["dist/**", "src/gen/**"],
   rules: {
     "no-descending-specificity": null,
     "custom-property-empty-line-before": null,
@@ -15,14 +15,46 @@ export default {
     "selector-no-vendor-prefix": null,
     "media-feature-name-no-vendor-prefix": null,
     "media-feature-range-notation": "prefix",
+    "at-rule-no-unknown": [
+      true,
+      {
+        ignoreAtRules: [
+          "theme",
+          "custom-variant",
+          "apply",
+          "utility",
+          "plugin",
+          "source",
+          "reference",
+          "variant",
+          "layer",
+        ],
+      },
+    ],
+    "function-no-unknown": [
+      true,
+      {
+        ignoreFunctions: ["--alpha", "--spacing", "theme"],
+      },
+    ],
+    "import-notation": null,
 
     "color-no-hex": true,
     "scale-unlimited/declaration-strict-value": [
       ["font-size", "font-weight", "z-index", "/gap$/", "/^padding/", "/^margin/"],
       {
         ignoreValues: [
-          "0", "auto", "inherit", "initial", "unset", "revert",
-          "none", "normal", "max-content", "min-content", "fit-content",
+          "0",
+          "auto",
+          "inherit",
+          "initial",
+          "unset",
+          "revert",
+          "none",
+          "normal",
+          "max-content",
+          "min-content",
+          "fit-content",
         ],
         disableFix: true,
       },
@@ -34,6 +66,11 @@ export default {
       rules: {
         "color-no-hex": null,
         "scale-unlimited/declaration-strict-value": null,
+        "lightness-notation": null,
+        "hue-degree-notation": null,
+        "color-function-notation": null,
+        "alpha-value-notation": null,
+        "at-rule-no-deprecated": null,
       },
     },
   ],

@@ -1,20 +1,52 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
+import { Check, Copy, Loader2, MoreHorizontal, Plus, Terminal as TerminalIcon, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-import { useStream } from "../api/stream";
-import { useApi, useIsMobile } from "../app/context";
-import { useDesktopHost } from "../app/desktop";
-import { showError } from "../app/errorStore";
-import { useKeyboardInset, useTerminalConfig } from "../app/hooks";
-import { useI18n } from "../app/i18n";
-import { useLatestRef } from "../app/useLatest";
-import { Icon } from "../components/Icon";
-import { SYMBOL_BAR_HEIGHT } from "../components/TerminalSymbolBar";
-import { TerminalSessionLayout } from "../components/TerminalSessionLayout";
-import { EmptyState, IconButton, MenuItem, OthersMenu, SubMenu } from "../components/ui";
+import { useStream } from "@/api/stream";
+import { navigate, useApi, useIsMobile, useNavigationGuard } from "@/app/context";
+import { showError } from "@/app/errorStore";
+import { useKeyboardInset, useTerminalConfig } from "@/app/hooks";
+import { useI18n } from "@/app/i18n";
+import { useLatestRef } from "@/app/useLatest";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { EmptyState } from "@/components/shared/EmptyState";
+import { TerminalSessionLayout } from "@/components/shared/TerminalSessionLayout";
+import { SYMBOL_BAR_HEIGHT } from "@/components/shared/TerminalSymbolBar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { StartedService, type TailscalePeer } from "@/gen/daemon/started_service_pb";
+import { useViewport } from "@/hooks/useViewport";
+import { allPeers, peerDisplayName } from "@/lib/tailscale";
+import {
+  buildSSHSession,
+  loadSSHPrefs,
+  peerSSHAddress,
+  peerSSHAvailable,
+  SSH_DEFAULT_TERMINAL_TYPE,
+  SSH_DEFAULT_USERNAME,
+  sshSessionPath,
+  type SSHSessionOptions,
+} from "@/lib/tailscaleSSH";
 import {
   armModifier,
   consumeArmed,
@@ -24,23 +56,7 @@ import {
   type ModKey,
   type Modifiers,
   type TerminalKey,
-} from "../lib/terminalKeys";
-import {
-  StartedService,
-  type TailscalePeer,
-} from "../gen/daemon/started_service_pb";
-import {
-  allPeers,
-  buildSSHSession,
-  loadSSHPrefs,
-  peerDisplayName,
-  peerSSHAddress,
-  peerSSHAvailable,
-  SSH_DEFAULT_TERMINAL_TYPE,
-  SSH_DEFAULT_USERNAME,
-  sshSessionPath,
-  type SSHSessionOptions,
-} from "../lib/tailscaleSSH";
+} from "@/lib/terminalKeys";
 import {
   currentScheme,
   resolveTheme,
@@ -48,9 +64,8 @@ import {
   terminalFontFamily,
   terminalFontSize,
   type Scheme,
-} from "../lib/terminalTheme";
-import { cx } from "../lib/cx";
-import styles from "./TerminalView.module.css";
+} from "@/lib/terminalTheme";
+import { cn } from "@/lib/utils";
 
 export function TailscaleSSHView(props: {
   tag: string;
@@ -67,21 +82,31 @@ export function TailscaleSSHView(props: {
 
   if (!peer) {
     return (
-      <div className="page page-full terminal-page">
-        <div className="page-header">
-          <h1 className="page-title">SSH</h1>
-        </div>
+      <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
+        <PageHeader
+          title="SSH"
+          back={{
+            label: "Tailscale",
+            onClick: () => navigate(`tools/tailscale/${encodeURIComponent(props.tag)}`),
+          }}
+        />
         {tailscale.data.loaded ? (
-          <EmptyState icon="terminal">{t("Peer not found")}</EmptyState>
+          <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-border bg-card">
+            <EmptyState icon={TerminalIcon} title={t("Peer not found")} />
+          </div>
         ) : (
-          <EmptyState>{t("Loading...")}</EmptyState>
+          <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-border bg-card">
+            <EmptyState icon={<Loader2 className="size-5 animate-spin" />}>
+              {t("Loading...")}
+            </EmptyState>
+          </div>
         )}
       </div>
     );
   }
 
   return (
-    <div className="page page-full terminal-page">
+    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
       <TailscaleSSHSession
         tag={props.tag}
         peer={peer}
@@ -116,16 +141,49 @@ export function TerminalOverlay(props: {
   initialSession: SSHSessionOptions;
   onClose: () => void;
 }) {
+  const isMobile = useIsMobile();
+  const keyboardInset = useKeyboardInset();
+  const keyboardVisible = isMobile && keyboardInset > 100;
+
   return (
-    <div className={styles.terminalOverlay}>
-      <div className="page page-full terminal-page">
-        <TerminalContainer
-          tag={props.tag}
-          initialSession={props.initialSession}
-          onClose={props.onClose}
-        />
-      </div>
+    <div
+      className={cn(
+        "fixed inset-0 z-50 flex flex-col gap-3 bg-background pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))] pl-[calc(1rem+env(safe-area-inset-left,0px))]",
+        keyboardVisible ? "pb-0" : "pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]",
+      )}
+    >
+      <TerminalContainer
+        tag={props.tag}
+        initialSession={props.initialSession}
+        onClose={props.onClose}
+      />
     </div>
+  );
+}
+
+function TerminalOverlayHeader(props: {
+  title: string;
+  subtitle?: string;
+  actions: ReactNode;
+}) {
+  const { isLandscapePhone } = useViewport();
+  return (
+    <header
+      className={cn(
+        "flex min-h-9 shrink-0 items-center justify-between gap-2 pb-1",
+        isLandscapePhone && "pb-0",
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        <h1 className="truncate text-2xl leading-8 font-semibold tracking-[-0.02em] text-foreground">
+          {props.title}
+        </h1>
+        {props.subtitle ? (
+          <p className="truncate text-xs leading-4 text-muted-foreground">{props.subtitle}</p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{props.actions}</div>
+    </header>
   );
 }
 
@@ -134,6 +192,7 @@ interface ManagedSession {
   options: SSHSessionOptions;
   title: string;
   statusLine: string | null;
+  ended: boolean;
 }
 
 function sessionDisplayTitle(session: ManagedSession): string {
@@ -149,17 +208,47 @@ function TerminalContainer(props: {
   peerID?: string;
 }) {
   const api = useApi();
-  const desktop = useDesktopHost();
   const { t } = useI18n();
   const tailscale = useStream(api.tailscale);
   const idRef = useRef(1);
+  const exitTimersRef = useRef<Set<number>>(new Set());
+  const [pendingLeave, setPendingLeave] = useState<{
+    proceed: () => void;
+    title?: string;
+    description?: string;
+  } | null>(null);
   const [state, setState] = useState<{ sessions: ManagedSession[]; activeID: number }>(() => ({
-    sessions: [{ id: 1, options: props.initialSession, title: "", statusLine: null }],
+    sessions: [{ id: 1, options: props.initialSession, title: "", statusLine: null, ended: false }],
     activeID: 1,
   }));
 
   const active = state.sessions.find((session) => session.id === state.activeID);
   const activeTitle = active ? sessionDisplayTitle(active) : "SSH";
+  const standalone = props.setWindowTitle === true;
+  const isOverlay = props.onClose !== undefined;
+  const hasLiveSession = state.sessions.some((session) => !session.ended);
+
+  useNavigationGuard(hasLiveSession, (proceed) => setPendingLeave({ proceed }));
+
+  useEffect(() => {
+    const timers = exitTimersRef.current;
+    return () => {
+      for (const timer of timers) {
+        window.clearTimeout(timer);
+      }
+      timers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!props.setWindowTitle) {
+      return;
+    }
+    const previousTitle = document.title;
+    return () => {
+      document.title = previousTitle;
+    };
+  }, [props.setWindowTitle]);
 
   useEffect(() => {
     if (props.setWindowTitle) {
@@ -174,17 +263,15 @@ function TerminalContainer(props: {
     }
     if (onCloseRef.current) {
       onCloseRef.current();
-    } else if (desktop && props.setWindowTitle) {
-      desktop.terminal.closeWindow();
-    } else {
+    } else if (props.setWindowTitle) {
       window.close();
     }
-  }, [desktop, props.setWindowTitle, state.sessions.length, onCloseRef]);
+  }, [props.setWindowTitle, state.sessions.length, onCloseRef]);
 
   const addSession = (options: SSHSessionOptions) => {
     const id = ++idRef.current;
     setState((current) => ({
-      sessions: [...current.sessions, { id, options, title: "", statusLine: null }],
+      sessions: [...current.sessions, { id, options, title: "", statusLine: null, ended: false }],
       activeID: id,
     }));
   };
@@ -196,6 +283,27 @@ function TerminalContainer(props: {
         session.id === id ? { ...session, ...patch } : session,
       ),
     }));
+  };
+
+  const removeSession = (id: number) => {
+    setState((current) => {
+      const sessions = current.sessions.filter((entry) => entry.id !== id);
+      const activeID =
+        current.activeID === id ? (sessions[sessions.length - 1]?.id ?? 0) : current.activeID;
+      return { sessions, activeID };
+    });
+  };
+
+  const requestCloseSession = (session: ManagedSession) => {
+    if (!session.ended) {
+      setPendingLeave({
+        title: t("Close session"),
+        description: sessionDisplayTitle(session),
+        proceed: () => removeSession(session.id),
+      });
+    } else {
+      removeSession(session.id);
+    }
   };
 
   const prefs = loadSSHPrefs();
@@ -229,129 +337,243 @@ function TerminalContainer(props: {
     );
   };
 
-  const standalone = props.setWindowTitle === true;
-  const windowChrome = desktop !== null && standalone;
   const currentPeerID = props.peerID;
 
   const openSessionWindow = (stableID: string, username: string, terminalType: string) => {
     const path = sshSessionPath(props.tag, stableID, username, terminalType);
-    if (desktop) {
-      desktop.terminal.openWindow(path);
-      return;
-    }
     const url = new URL(location.href);
     url.hash = `#/${path}`;
-    window.open(url.toString(), "_blank", "width=960,height=640");
+    const popup = window.open(url.toString(), "_blank", "width=960,height=640");
+    if (popup === null) {
+      showError(t("Popup was blocked by the browser. Allow popups for this site and try again."));
+    }
   };
+
+  const handleClose = () => {
+    const close = props.onClose;
+    if (!close) {
+      return;
+    }
+    if (hasLiveSession) {
+      setPendingLeave({ proceed: close });
+    } else {
+      close();
+    }
+  };
+
+  const headerActions = (
+    <div className="flex items-center gap-2">
+      {state.sessions.length > 0 &&
+        (standalone ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label={t("New Session")}
+                  title={t("New Session")}
+                />
+              }
+            >
+              <Plus className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {currentPeerID !== undefined && (
+                <DropdownMenuItem
+                  onClick={() =>
+                    openSessionWindow(
+                      currentPeerID,
+                      props.initialSession.username,
+                      props.initialSession.terminalType,
+                    )
+                  }
+                >
+                  <Copy className="size-4" />
+                  <span>{props.initialSession.peerName}</span>
+                </DropdownMenuItem>
+              )}
+              {rememberedPeers.map((peer) => (
+                <DropdownMenuItem
+                  key={peer.stableID}
+                  onClick={() =>
+                    openSessionWindow(
+                      peer.stableID,
+                      prefs[peer.stableID]?.username ?? SSH_DEFAULT_USERNAME,
+                      prefs[peer.stableID]?.terminalType ?? SSH_DEFAULT_TERMINAL_TYPE,
+                    )
+                  }
+                >
+                  {peerDisplayName(peer)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label={t("More")}
+                  title={t("More")}
+                />
+              }
+            >
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {rememberedPeers.length === 0 ? (
+                <DropdownMenuItem onClick={duplicateSession}>
+                  <Plus className="size-4" />
+                  <span>{t("New Session")}</span>
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>{t("New Session")}</DropdownMenuLabel>
+                  {active && (
+                    <DropdownMenuItem onClick={duplicateSession}>
+                      <Copy className="size-4" />
+                      <span>{active.options.peerName}</span>
+                    </DropdownMenuItem>
+                  )}
+                  {rememberedPeers.map((peer) => (
+                    <DropdownMenuItem
+                      key={peer.stableID}
+                      onClick={() => openRememberedPeer(peer.stableID)}
+                    >
+                      <Plus className="size-4" />
+                      <span>{peerDisplayName(peer)}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              )}
+              <DropdownMenuSeparator />
+              {state.sessions.map((session) => (
+                <DropdownMenuItem
+                  key={session.id}
+                  onClick={() => setState((current) => ({ ...current, activeID: session.id }))}
+                >
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    {session.id === state.activeID && <Check className="size-3.5 text-primary" />}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{sessionDisplayTitle(session)}</span>
+                </DropdownMenuItem>
+              ))}
+              {state.sessions.length > 1 && active && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => requestCloseSession(active)}
+                  >
+                    <X className="size-4" />
+                    <span>{t("Close session")}</span>
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ))}
+      {props.onClose && (
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={t("Close")}
+          title={t("Close")}
+          onClick={handleClose}
+        >
+          <X className="size-4" />
+        </Button>
+      )}
+    </div>
+  );
 
   return (
     <>
-      <div className={cx("page-header", windowChrome && styles.windowHeader)}>
-        {props.onClose && (
-          <IconButton title={t("Close")} onClick={props.onClose}>
-            <Icon name="close" size={18} />
-          </IconButton>
-        )}
-        <h1 className="page-title">{activeTitle}</h1>
-        <div className="actions">
-          {active?.statusLine && <span className="hint">{active.statusLine}</span>}
-          {state.sessions.length > 0 &&
-            (standalone ? (
-              <OthersMenu icon="add" title={t("New Session")}>
-                {currentPeerID !== undefined && (
-                  <MenuItem
-                    icon="content_copy"
-                    onSelect={() =>
-                      openSessionWindow(
-                        currentPeerID,
-                        props.initialSession.username,
-                        props.initialSession.terminalType,
-                      )
-                    }
-                  >
-                    {props.initialSession.peerName}
-                  </MenuItem>
-                )}
-                {rememberedPeers.map((peer) => (
-                  <MenuItem
-                    key={peer.stableID}
-                    onSelect={() =>
-                      openSessionWindow(
-                        peer.stableID,
-                        prefs[peer.stableID]?.username ?? SSH_DEFAULT_USERNAME,
-                        prefs[peer.stableID]?.terminalType ?? SSH_DEFAULT_TERMINAL_TYPE,
-                      )
-                    }
-                  >
-                    {peerDisplayName(peer)}
-                  </MenuItem>
-                ))}
-              </OthersMenu>
-            ) : (
-              <OthersMenu>
-                {rememberedPeers.length === 0 ? (
-                  <MenuItem icon="add" onSelect={duplicateSession}>
-                    {t("New Session")}
-                  </MenuItem>
-                ) : (
-                  <SubMenu label={t("New Session")} icon="add">
-                    {active && (
-                      <MenuItem icon="content_copy" onSelect={duplicateSession}>
-                        {active.options.peerName}
-                      </MenuItem>
-                    )}
-                    {rememberedPeers.map((peer) => (
-                      <MenuItem
-                        key={peer.stableID}
-                        onSelect={() => openRememberedPeer(peer.stableID)}
-                      >
-                        {peerDisplayName(peer)}
-                      </MenuItem>
-                    ))}
-                  </SubMenu>
-                )}
-                <div className="menu-divider" />
-                {state.sessions.map((session) => (
-                  <MenuItem
-                    key={session.id}
-                    checked={session.id === state.activeID}
-                    onSelect={() =>
-                      setState((current) => ({ ...current, activeID: session.id }))
-                    }
-                  >
-                    {sessionDisplayTitle(session)}
-                  </MenuItem>
-                ))}
-              </OthersMenu>
-            ))}
-        </div>
-      </div>
-      {state.sessions.length === 0 && (
-        <EmptyState icon="terminal">{t("Session closed")}</EmptyState>
+      {isOverlay ? (
+        <TerminalOverlayHeader
+          title={activeTitle}
+          subtitle={active?.statusLine ?? undefined}
+          actions={headerActions}
+        />
+      ) : (
+        <PageHeader
+          title={activeTitle}
+          subtitle={active?.statusLine ?? undefined}
+          back={
+            standalone
+              ? {
+                  label: "Tailscale",
+                  onClick: () => navigate(`tools/tailscale/${encodeURIComponent(props.tag)}`),
+                }
+              : undefined
+          }
+          actions={headerActions}
+        />
       )}
+
+      {state.sessions.length === 0 && (
+        <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-border bg-card">
+          <EmptyState icon={TerminalIcon} title={t("Session closed")} />
+        </div>
+      )}
+
       {state.sessions.map((session) => (
         <TerminalSession
           key={session.id}
           session={session.options}
           active={session.id === state.activeID}
+          inOverlay={isOverlay}
           onStatusLine={(line) => updateSession(session.id, { statusLine: line })}
           onTitleChange={(title) => updateSession(session.id, { title })}
           onExit={(clean) => {
+            updateSession(session.id, { ended: true });
             if (clean) {
-              window.setTimeout(() => {
-                setState((current) => {
-                  const sessions = current.sessions.filter((entry) => entry.id !== session.id);
-                  const activeID =
-                    current.activeID === session.id
-                      ? (sessions[sessions.length - 1]?.id ?? 0)
-                      : current.activeID;
-                  return { sessions, activeID };
-                });
+              const timer = window.setTimeout(() => {
+                exitTimersRef.current.delete(timer);
+                removeSession(session.id);
               }, 1000);
+              exitTimersRef.current.add(timer);
             }
           }}
         />
       ))}
+
+      <AlertDialog
+        open={pendingLeave !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingLeave(null);
+          }
+        }}
+      >
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{pendingLeave?.title ?? t("Close")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {pendingLeave?.description ?? activeTitle}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                const pending = pendingLeave;
+                setPendingLeave(null);
+                pending?.proceed();
+              }}
+            >
+              {t("Close")}
+            </AlertDialogAction>
+            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }
@@ -359,12 +581,12 @@ function TerminalContainer(props: {
 function TerminalSession(props: {
   session: SSHSessionOptions;
   active: boolean;
+  inOverlay: boolean;
   onStatusLine: (line: string | null) => void;
   onTitleChange: (title: string) => void;
   onExit: (clean: boolean) => void;
 }) {
   const api = useApi();
-  const desktop = useDesktopHost();
   const { t } = useI18n();
   const hostRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -377,6 +599,7 @@ function TerminalSession(props: {
   const configRef = useLatestRef(config);
   const [scheme, setScheme] = useState<Scheme>(() => currentScheme());
   const [activeTheme, setActiveTheme] = useState<ITheme>(() => resolveThemeSync(config, scheme));
+  const [terminalVersion, setTerminalVersion] = useState(0);
   const [connecting, setConnecting] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
   const [modifiers, setModifiers] = useState<Modifiers>({ ctrl: "off", alt: "off" });
@@ -389,12 +612,40 @@ function TerminalSession(props: {
   const onTitleChangeRef = useLatestRef(props.onTitleChange);
   const onExitRef = useLatestRef(props.onExit);
 
+  const fitIfVisible = useCallback(() => {
+    const host = hostRef.current;
+    const fit = fitRef.current;
+    if (host && fit && host.clientWidth > 0 && host.clientHeight > 0) {
+      fit.fit();
+    }
+  }, []);
+
+  const remeasureTerminal = useCallback(() => {
+    const terminal = terminalRef.current;
+    if (!terminal) {
+      return;
+    }
+    // Toggle a semantically identical trailing space so xterm.js v6's strict option equality
+    // check triggers CharSizeService.measure() and width-cache invalidation without flicker.
+    const current = terminal.options.fontFamily ?? terminalFontFamily(configRef.current);
+    const base = current.trimEnd();
+    terminal.options.fontFamily = current === base ? `${base} ` : base;
+    terminal.clearTextureAtlas();
+    fitIfVisible();
+  }, [configRef, fitIfVisible]);
+
   useEffect(() => {
     const host = hostRef.current;
     if (!host) {
       return;
     }
+    let disposed = false;
+    let exited = false;
     const setStatusLine = (line: string | null) => onStatusLineRef.current(line);
+    setConnecting(true);
+    setBanner(null);
+    setStatusLine(null);
+
     const initialConfig = configRef.current;
     const terminal = new Terminal({
       fontFamily: terminalFontFamily(initialConfig),
@@ -405,67 +656,20 @@ function TerminalSession(props: {
     const fit = new FitAddon();
     terminal.loadAddon(fit);
     terminal.open(host);
-    fit.fit();
-    terminal.focus();
     terminalRef.current = terminal;
     fitRef.current = fit;
+    fitIfVisible();
+    terminal.focus();
+    setTerminalVersion((version) => version + 1);
 
-    const pasteClipboardText = (text: string | null) => {
-      if (text !== null && text !== "" && terminalRef.current === terminal) {
-        terminal.paste(text);
+    const fonts = document.fonts;
+    const onFontsLoaded = () => {
+      if (!disposed) {
+        remeasureTerminal();
       }
     };
-    if (desktop?.platform === "win32") {
-      terminal.attachCustomKeyEventHandler((event) => {
-        const controlShortcut =
-          event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey;
-        if (controlShortcut && event.code === "KeyC" && terminal.hasSelection()) {
-          event.preventDefault();
-          void desktop.terminal
-            .writeClipboardText(terminal.getSelection())
-            .then(() => {
-              if (terminalRef.current === terminal) {
-                terminal.clearSelection();
-              }
-            })
-            .catch(showError);
-          return false;
-        }
-        if (
-          controlShortcut &&
-          event.code === "KeyV"
-        ) {
-          event.preventDefault();
-          void desktop.terminal.readClipboardText().then(pasteClipboardText).catch(showError);
-          return false;
-        }
-        return true;
-      });
-    }
-    const handleContextMenu = (event: MouseEvent) => {
-      if (desktop === null) {
-        return;
-      }
-      event.preventDefault();
-      void desktop.terminal
-        .openContextMenu(terminal.getSelection())
-        .then((result) => {
-          if (result?.action === "copy") {
-            if (terminalRef.current === terminal) {
-              terminal.clearSelection();
-            }
-          } else if (result?.action === "paste") {
-            pasteClipboardText(result.text);
-          }
-        })
-        .catch(showError)
-        .finally(() => {
-          if (terminalRef.current === terminal) {
-            terminal.focus();
-          }
-        });
-    };
-    host.addEventListener("contextmenu", handleContextMenu);
+    void fonts?.ready.then(onFontsLoaded);
+    fonts?.addEventListener?.("loadingdone", onFontsLoaded);
 
     let ready = false;
     let lastStatus: string | null = null;
@@ -473,6 +677,9 @@ function TerminalSession(props: {
       StartedService.method.startTailscaleSSHSession,
       {
         onMessage: (message) => {
+          if (disposed) {
+            return;
+          }
           switch (message.message.case) {
             case "authBanner": {
               const bannerMessage = message.message.value.message.trim();
@@ -511,6 +718,8 @@ function TerminalSession(props: {
               lastStatus = text;
               setStatusLine(text);
               setConnecting(false);
+              setBanner(null);
+              exited = true;
               onExitRef.current(exit.exitCode === 0 && exit.errorMessage === "");
               break;
             }
@@ -518,10 +727,14 @@ function TerminalSession(props: {
               lastStatus = message.message.value.message;
               setStatusLine(lastStatus);
               setConnecting(false);
+              setBanner(null);
               break;
           }
         },
         onEnd: (status, error) => {
+          if (disposed) {
+            return;
+          }
           if (status && status.code !== 0) {
             setStatusLine(
               status.message ||
@@ -533,7 +746,12 @@ function TerminalSession(props: {
             setStatusLine(lastStatus ?? tRef.current("Session closed"));
           }
           setConnecting(false);
+          setBanner(null);
           terminal.options.cursorBlink = false;
+          if (!exited) {
+            exited = true;
+            onExitRef.current(false);
+          }
         },
       },
     );
@@ -584,14 +802,13 @@ function TerminalSession(props: {
       onTitleChangeRef.current(title);
     });
     const resizeObserver = new ResizeObserver(() => {
-      if (host.clientWidth > 0 && host.clientHeight > 0) {
-        fit.fit();
-      }
+      fitIfVisible();
     });
     resizeObserver.observe(host);
 
     return () => {
-      host.removeEventListener("contextmenu", handleContextMenu);
+      disposed = true;
+      fonts?.removeEventListener?.("loadingdone", onFontsLoaded);
       resizeObserver.disconnect();
       dataSubscription.dispose();
       resizeSubscription.dispose();
@@ -604,13 +821,14 @@ function TerminalSession(props: {
     };
   }, [
     api,
-    desktop,
     props.session,
     configRef,
+    fitIfVisible,
     modifiersRef,
     onExitRef,
     onStatusLineRef,
     onTitleChangeRef,
+    remeasureTerminal,
     tRef,
   ]);
 
@@ -618,12 +836,9 @@ function TerminalSession(props: {
     if (!props.active) {
       return;
     }
-    const host = hostRef.current;
-    if (host && host.clientWidth > 0 && host.clientHeight > 0) {
-      fitRef.current?.fit();
-    }
+    fitIfVisible();
     terminalRef.current?.focus();
-  }, [props.active]);
+  }, [props.active, fitIfVisible]);
 
   useEffect(() => {
     const observer = new MutationObserver(() => setScheme(currentScheme()));
@@ -631,34 +846,43 @@ function TerminalSession(props: {
       attributes: true,
       attributeFilter: ["data-theme"],
     });
-    setScheme(currentScheme());
     return () => observer.disconnect();
   }, []);
 
   useEffect(() => {
     const terminal = terminalRef.current;
-    if (!terminal) {
+    if (!terminal || terminalVersion === 0) {
       return;
     }
-    terminal.options.fontFamily = terminalFontFamily(config);
-    terminal.options.fontSize = terminalFontSize(config);
+    const fontFamily = terminalFontFamily(config);
+    const fontSize = terminalFontSize(config);
+    terminal.options.fontFamily = fontFamily;
+    terminal.options.fontSize = fontSize;
+    terminal.clearTextureAtlas();
+    fitIfVisible();
     let cancelled = false;
+    if (typeof document.fonts?.load === "function") {
+      void document.fonts
+        .load(`${fontSize}px ${fontFamily}`)
+        .then(() => {
+          if (!cancelled && terminalRef.current === terminal) {
+            remeasureTerminal();
+          }
+        })
+        .catch(() => {});
+    }
     void resolveTheme(config, scheme).then((theme) => {
-      if (cancelled) {
+      if (cancelled || terminalRef.current !== terminal) {
         return;
       }
-      const term = terminalRef.current;
-      if (!term) {
-        return;
-      }
-      term.options.theme = theme;
+      terminal.options.theme = theme;
       setActiveTheme(() => theme);
-      fitRef.current?.fit();
+      fitIfVisible();
     });
     return () => {
       cancelled = true;
     };
-  }, [config, scheme]);
+  }, [config, scheme, fitIfVisible, remeasureTerminal, terminalVersion]);
 
   const handleModifier = (mod: ModKey) => {
     const now = Date.now();
@@ -684,9 +908,11 @@ function TerminalSession(props: {
   };
 
   const handlePaste = () => {
-    const readText = desktop?.terminal.readClipboardText() ?? navigator.clipboard?.readText();
-    if (readText) {
-      void readText
+    if (typeof navigator.clipboard?.readText !== "function") {
+      showError(`${t("Paste")}: ${t("Unavailable")}`);
+    } else {
+      void navigator.clipboard
+        .readText()
         .then((text) => {
           if (text) {
             terminalRef.current?.paste(text);
@@ -699,14 +925,17 @@ function TerminalSession(props: {
   };
 
   const keyboardVisible = isMobile && keyboardInset > 100;
-  const barVisible = props.active && (keyboardVisible || (symbolBarAlwaysShow && !isMobile));
+  const barVisible = props.active && (keyboardVisible || symbolBarAlwaysShow);
   const barFloating = barVisible && keyboardVisible;
   const wrapStyle: CSSProperties = {};
   if (activeTheme.background) {
     wrapStyle.background = activeTheme.background;
   }
   if (barFloating) {
-    wrapStyle.paddingBottom = `calc(${keyboardInset + SYMBOL_BAR_HEIGHT + 8}px + env(safe-area-inset-bottom, 0px))`;
+    // TerminalOverlay zeroes its outer pb while the keyboard is open; standalone views subtract AppShell's pb.
+    wrapStyle.paddingBottom = props.inOverlay
+      ? `${keyboardInset + SYMBOL_BAR_HEIGHT + 8}px`
+      : `calc(${keyboardInset + SYMBOL_BAR_HEIGHT + 8}px - max(0.75rem, env(safe-area-inset-bottom, 0px)))`;
   }
 
   return (

@@ -7,10 +7,16 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { DirectionProvider } from "@base-ui/react/direction-provider";
 
-import { Select } from "../components/ui";
-import { watchStoredValues } from "../lib/storage";
-import { LANGUAGES, TRANSLATIONS, type Language, type MessageKey, type PluralForms } from "./translations";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { watchStoredValues } from "@/lib/storage";
 import {
   detectSystemLanguage,
   loadLanguagePreference,
@@ -18,16 +24,25 @@ import {
   subscribeSystemLanguage,
   type LanguagePreference,
 } from "./i18nCore";
+import {
+  LANGUAGES,
+  TRANSLATIONS,
+  type Language,
+  type MessageKey,
+  type PluralForms,
+} from "./translations";
 
-export type { Language, MessageKey };
+export type { Language, LanguagePreference, MessageKey };
 
+export type TextDirection = "ltr" | "rtl";
 export type TranslateParams = Record<string, string | number>;
 export type Translate = (key: MessageKey, params?: TranslateParams) => string;
 
 const pluralRulesCache = new Map<Language, Intl.PluralRules>();
 
 function translate(language: Language, key: MessageKey, params?: TranslateParams): string {
-  const entry: string | PluralForms = language === "en" ? key : (TRANSLATIONS[key]?.[language] ?? key);
+  const entry: string | PluralForms =
+    language === "en" ? key : (TRANSLATIONS[key]?.[language] ?? key);
   let text: string;
   if (typeof entry === "string") {
     text = entry;
@@ -52,8 +67,10 @@ function translate(language: Language, key: MessageKey, params?: TranslateParams
   return text;
 }
 
-interface I18n {
+export interface I18n {
   language: Language;
+  dir: TextDirection;
+  isRtl: boolean;
   preference: LanguagePreference;
   setPreference: (preference: LanguagePreference) => void;
   t: Translate;
@@ -73,10 +90,7 @@ export function I18nProvider(props: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<LanguagePreference>(() =>
     loadLanguagePreference(),
   );
-  useEffect(
-    () => watchStoredValues(() => setPreferenceState(loadLanguagePreference())),
-    [],
-  );
+  useEffect(() => watchStoredValues(() => setPreferenceState(loadLanguagePreference())), []);
   const systemLanguage = useSyncExternalStore(
     subscribeSystemLanguage,
     detectSystemLanguage,
@@ -84,15 +98,19 @@ export function I18nProvider(props: { children: ReactNode }) {
   );
 
   const language = preference === "auto" ? systemLanguage : preference;
+  const dir: TextDirection = language === "fa" ? "rtl" : "ltr";
+  const isRtl = dir === "rtl";
 
   useEffect(() => {
     document.documentElement.lang = language;
-    document.documentElement.dir = language === "fa" ? "rtl" : "ltr";
-  }, [language]);
+    document.documentElement.dir = dir;
+  }, [language, dir]);
 
   const value = useMemo<I18n>(
     () => ({
       language,
+      dir,
+      isRtl,
       preference,
       setPreference: (next) => {
         saveLanguagePreference(next);
@@ -100,17 +118,47 @@ export function I18nProvider(props: { children: ReactNode }) {
       },
       t: (key, params) => translate(language, key, params),
     }),
-    [language, preference],
+    [language, dir, isRtl, preference],
   );
 
-  return <I18nContext.Provider value={value}>{props.children}</I18nContext.Provider>;
+  return (
+    <DirectionProvider direction={dir}>
+      <I18nContext.Provider value={value}>{props.children}</I18nContext.Provider>
+    </DirectionProvider>
+  );
 }
 
-export function LanguageSelect() {
+export function LanguageSelect(props: { className?: string }) {
   const { t, preference, setPreference } = useI18n();
-  const options: { value: LanguagePreference; label: string }[] = [
-    { value: "auto", label: t("System") },
-    ...LANGUAGES.map((language) => ({ value: language.value, label: language.label })),
-  ];
-  return <Select inline options={options} value={preference} onChange={setPreference} />;
+  const items = useMemo(() => {
+    const map: Record<string, string> = { auto: t("System") };
+    for (const lang of LANGUAGES) {
+      map[lang.value] = lang.label;
+    }
+    return map;
+  }, [t]);
+
+  return (
+    <Select
+      value={preference}
+      items={items}
+      onValueChange={(value) => {
+        if (value !== null) {
+          setPreference(value as LanguagePreference);
+        }
+      }}
+    >
+      <SelectTrigger className={props.className} aria-label={t("Language")}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent align="end">
+        <SelectItem value="auto">{t("System")}</SelectItem>
+        {LANGUAGES.map((lang) => (
+          <SelectItem key={lang.value} value={lang.value}>
+            {lang.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
 }

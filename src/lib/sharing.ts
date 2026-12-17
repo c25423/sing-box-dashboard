@@ -1,7 +1,3 @@
-import type { DesktopHost } from "../app/desktop";
-
-type SharingHost = Pick<DesktopHost, "platform" | "application">;
-
 function filePart(data: Uint8Array | string | Blob): BlobPart {
   if (typeof data === "string" || data instanceof Blob) {
     return data;
@@ -11,7 +7,11 @@ function filePart(data: Uint8Array | string | Blob): BlobPart {
   return copy.buffer;
 }
 
-function canUseWebShareFiles(): boolean {
+export function canShare(): boolean {
+  return typeof navigator.share === "function";
+}
+
+export function canShareFiles(): boolean {
   if (typeof navigator.share !== "function" || typeof navigator.canShare !== "function") {
     return false;
   }
@@ -22,30 +22,22 @@ function canUseWebShareFiles(): boolean {
   }
 }
 
-export function canShare(host: SharingHost | null): boolean {
-  return host?.platform === "win32" || typeof navigator.share === "function";
-}
-
-export function canShareFiles(host: SharingHost | null): boolean {
-  return host?.platform === "win32" || canUseWebShareFiles();
-}
-
 export async function shareFile(
-  host: SharingHost | null,
   name: string,
   data: Uint8Array | string | Blob,
   type: string,
 ): Promise<void> {
-  if (host?.platform === "win32") {
-    await host.application.shareFile(
-      name,
-      data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data,
-    );
-    return;
-  }
   const file = new File([filePart(data)], name, { type });
   if (typeof navigator.share === "function") {
-    if (navigator.canShare?.({ files: [file] })) {
+    let canShareThisFile = false;
+    if (typeof navigator.canShare === "function") {
+      try {
+        canShareThisFile = navigator.canShare({ files: [file] });
+      } catch {
+        canShareThisFile = false;
+      }
+    }
+    if (canShareThisFile) {
       await navigator.share({ files: [file] });
       return;
     }
@@ -58,7 +50,7 @@ export async function shareFile(
 }
 
 export function shareError(error: unknown): unknown | null {
-  if (error instanceof DOMException && error.name === "AbortError") {
+  if ((error instanceof DOMException || error instanceof Error) && error.name === "AbortError") {
     return null;
   }
   return error;
