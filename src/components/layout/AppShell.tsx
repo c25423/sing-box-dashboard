@@ -14,6 +14,7 @@ import type { ServerCapabilities } from "@/app/capabilities";
 import { useI18n } from "@/app/i18n";
 import type { Route } from "@/app/routes";
 import { useViewport } from "@/hooks/useViewport";
+import { isEditableTarget } from "@/lib/dom";
 import { loadStoredString, saveStoredString, watchStoredValues } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { TaildropNavBadge, TaildropNavDot } from "@/views/TaildropView";
@@ -33,14 +34,6 @@ const SIDEBAR_PINNED_KEY = "sidebar-pinned";
 
 function loadSidebarPinned(): boolean {
   return loadStoredString(SIDEBAR_PINNED_KEY) !== "false";
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
 export interface AppShellProps {

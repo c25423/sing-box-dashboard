@@ -37,6 +37,7 @@ import {
   routeFromHash,
   type Route,
 } from "@/app/routes";
+import { useStandaloneRotationFix } from "@/hooks/useStandaloneRotationFix";
 import { cancelTaildropSendsForApi } from "@/lib/taildropSend";
 import { AppShell } from "@/components/layout/AppShell";
 import { Brand } from "@/components/shared/Brand";
@@ -107,6 +108,7 @@ function useAppState() {
   }, [accent]);
 
   useEffect(() => watchSystemTheme(() => themeRef.current), [themeRef]);
+  useStandaloneRotationFix();
 
   const updateServers = (next: ServersState) => {
     saveServersState(next);

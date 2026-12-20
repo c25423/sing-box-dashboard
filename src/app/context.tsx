@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 
 import type { DaemonApi } from "../api/daemon";
 import { useViewport } from "../hooks/useViewport";
+import { refreshStatusBarTint } from "../lib/dom";
 import { loadStoredString, removeStoredValue, saveStoredString } from "../lib/storage";
 import { useLatestRef } from "./useLatest";
 
@@ -393,19 +394,7 @@ export function applyTheme(preference: ThemePreference) {
   // suppression. It only re-samples when a new node enters the render tree:
   // color changes on a registered element go unnoticed, and removals are
   // dropped too (WebKit bug 300965).
-  const tint = document.getElementById("statusbar-tint");
-  if (tint) {
-    const fresh = tint.cloneNode(true) as HTMLElement;
-    tint.replaceWith(fresh);
-    const flash = fresh.cloneNode(true) as HTMLElement;
-    flash.removeAttribute("id");
-    document.body.appendChild(flash);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        flash.remove();
-      });
-    });
-  }
+  refreshStatusBarTint();
 }
 
 export const ACCENT_PRESETS = [
