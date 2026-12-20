@@ -2,13 +2,19 @@ import { useEffect } from "react";
 
 import { isEditableTarget, refreshStatusBarTint } from "@/lib/dom";
 
-export const ROTATION_SETTLE_DELAY_MS = 300;
+export const POST_ANIMATION_SAFETY_DELAY_MS = 350;
+export const MAX_TRANSITION_WINDOW_MS = 1500;
 
 type Orientation = "landscape" | "portrait";
 
 interface OrientationSnapshot {
   orientation: Orientation;
   fromScreenOrientation: boolean;
+}
+
+interface ViewportDimensions {
+  width: number;
+  height: number;
 }
 
 const STANDALONE_QUERY = "(display-mode: standalone)";
@@ -58,11 +64,22 @@ function readOrientation(): OrientationSnapshot {
   return { orientation: "portrait", fromScreenOrientation: false };
 }
 
-function readWindowWidth(): number {
-  if (typeof window === "undefined" || typeof window.innerWidth !== "number") {
-    return 0;
+function readViewportDimensions(): ViewportDimensions {
+  if (typeof window === "undefined") {
+    return { width: 0, height: 0 };
   }
-  return window.innerWidth;
+  return {
+    width: typeof window.innerWidth === "number" ? window.innerWidth : 0,
+    height: typeof window.innerHeight === "number" ? window.innerHeight : 0,
+  };
+}
+
+function hasPortraitDimensions({ width, height }: ViewportDimensions): boolean {
+  return width > 0 && height > width;
+}
+
+function dimensionsEqual(a: ViewportDimensions | null, b: ViewportDimensions): boolean {
+  return a !== null && a.width === b.width && a.height === b.height;
 }
 
 /**
@@ -71,9 +88,13 @@ function readWindowWidth(): number {
  * re-clamping to the negative status-bar inset, hiding the top header behind
  * the status bar / top scroll pocket.
  *
- * After a landscape -> portrait transition settles, this refreshes
- * `#statusbar-tint` and forces a 1px outer scroll cycle (or resets directly
- * when already scrolled) so WKScrollView re-clamps cleanly.
+ * Uses a two-pass recovery for each landscape -> portrait transition:
+ * - Pass 1 (immediate, 0ms): fires as soon as portrait dimensions are live
+ *   (`innerHeight > innerWidth`) so the header recovers on the first portrait
+ *   paint without a visible disappear -> reappear gap.
+ * - Pass 2 (bounded post-animation safety net, 350ms from transition start,
+ *   never re-debounced): re-runs once after iOS `_endAnimatedResize` completes
+ *   in case UIKit overwrote Pass 1's scroll commit mid-animation.
  */
 export function installStandaloneRotationFix(): () => void {
   if (!isStandaloneDisplayMode() || typeof document === "undefined") {
@@ -81,18 +102,38 @@ export function installStandaloneRotationFix(): () => void {
   }
 
   let previousOrientation: Orientation = readOrientation().orientation;
-  let lastWidth = readWindowWidth();
-  let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastWidth = readViewportDimensions().width;
+  let pendingTransition = false;
+  let sawPortraitDimensions = false;
+  let lastNudgedDimensions: ViewportDimensions | null = null;
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+  let expiryTimer: ReturnType<typeof setTimeout> | null = null;
   let nudgeRaf1: number | null = null;
   let nudgeRaf2: number | null = null;
+  let followUpRaf: number | null = null;
+  let pendingFollowUpNudge = false;
   let cleanupTint: (() => void) | null = null;
   let activeMinHeightRestore: { body: HTMLElement; value: string } | null = null;
 
-  const clearSettleTimer = () => {
-    if (settleTimer !== null) {
-      clearTimeout(settleTimer);
-      settleTimer = null;
+  const isNudgeInFlight = () =>
+    nudgeRaf1 !== null || nudgeRaf2 !== null || activeMinHeightRestore !== null;
+
+  const clearTimers = () => {
+    if (safetyTimer !== null) {
+      clearTimeout(safetyTimer);
+      safetyTimer = null;
     }
+    if (expiryTimer !== null) {
+      clearTimeout(expiryTimer);
+      expiryTimer = null;
+    }
+  };
+
+  const clearTransition = () => {
+    clearTimers();
+    pendingTransition = false;
+    sawPortraitDimensions = false;
+    lastNudgedDimensions = null;
   };
 
   const restoreMinHeight = () => {
@@ -103,7 +144,8 @@ export function installStandaloneRotationFix(): () => void {
     }
   };
 
-  const cancelPendingNudge = () => {
+  const cancelInFlightNudge = () => {
+    pendingFollowUpNudge = false;
     if (nudgeRaf1 !== null) {
       if (typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(nudgeRaf1);
@@ -116,6 +158,12 @@ export function installStandaloneRotationFix(): () => void {
       }
       nudgeRaf2 = null;
     }
+    if (followUpRaf !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(followUpRaf);
+      }
+      followUpRaf = null;
+    }
     if (activeMinHeightRestore !== null) {
       window.scrollTo(0, 0);
       restoreMinHeight();
@@ -126,24 +174,35 @@ export function installStandaloneRotationFix(): () => void {
     }
   };
 
-  const performRecoveryNudge = () => {
-    if (readOrientation().orientation !== "portrait") {
+  const cancelPendingNudge = () => {
+    clearTransition();
+    cancelInFlightNudge();
+  };
+
+  const performRecoveryNudge = (): void => {
+    pendingFollowUpNudge = false;
+    const dimensions = readViewportDimensions();
+    if (readOrientation().orientation !== "portrait" || !hasPortraitDimensions(dimensions)) {
       return;
     }
     if (isEditableTarget(document.activeElement)) {
       return;
     }
 
-    cancelPendingNudge();
-    cleanupTint = refreshStatusBarTint();
-
-    if (typeof window.scrollY === "number" && window.scrollY !== 0) {
-      window.scrollTo(0, 0);
+    const isScrolled = typeof window.scrollY === "number" && window.scrollY !== 0;
+    const body = document.body;
+    if (!isScrolled && !body) {
       return;
     }
 
-    const body = document.body;
-    if (!body) {
+    cancelInFlightNudge();
+    cleanupTint = refreshStatusBarTint();
+    if (pendingTransition) {
+      lastNudgedDimensions = dimensions;
+    }
+
+    if (isScrolled) {
+      window.scrollTo(0, 0);
       return;
     }
 
@@ -169,6 +228,15 @@ export function installStandaloneRotationFix(): () => void {
           }
           window.scrollTo(0, 0);
           restoreMinHeight();
+          if (pendingFollowUpNudge) {
+            pendingFollowUpNudge = false;
+            // Let Frame N+1 commit scrollY = 0 and restored minHeight before
+            // starting the follow-up 0 -> 1 -> 0 cycle on the next frame.
+            followUpRaf = requestAnimationFrame(() => {
+              followUpRaf = null;
+              performRecoveryNudge();
+            });
+          }
         });
       });
     } else {
@@ -177,17 +245,57 @@ export function installStandaloneRotationFix(): () => void {
     }
   };
 
-  const scheduleRecovery = () => {
-    clearSettleTimer();
-    settleTimer = setTimeout(() => {
-      settleTimer = null;
-      performRecoveryNudge();
-    }, ROTATION_SETTLE_DELAY_MS);
+  const runOrChainNudge = () => {
+    if (followUpRaf !== null) {
+      return;
+    }
+    if (isNudgeInFlight()) {
+      pendingFollowUpNudge = true;
+      return;
+    }
+    performRecoveryNudge();
+  };
+
+  const startPortraitTransition = (dimensions: ViewportDimensions) => {
+    clearTransition();
+    pendingTransition = true;
+
+    // Pass 2: single bounded post-animation safety net (never re-debounced by resizes).
+    safetyTimer = setTimeout(() => {
+      safetyTimer = null;
+      if (!pendingTransition) {
+        return;
+      }
+      if (readOrientation().orientation !== "portrait") {
+        clearTransition();
+        return;
+      }
+      if (!hasPortraitDimensions(readViewportDimensions())) {
+        if (!sawPortraitDimensions) {
+          // Portrait dimensions still haven't arrived (unusually slow rotation):
+          // stay armed until they arrive, with a hard upper bound so we never leak.
+          expiryTimer = setTimeout(() => {
+            clearTransition();
+          }, Math.max(0, MAX_TRANSITION_WINDOW_MS - POST_ANIMATION_SAFETY_DELAY_MS));
+          return;
+        }
+        clearTransition();
+        return;
+      }
+      clearTransition();
+      runOrChainNudge();
+    }, POST_ANIMATION_SAFETY_DELAY_MS);
+
+    // Pass 1: recover immediately as soon as portrait dimensions are live.
+    if (hasPortraitDimensions(dimensions)) {
+      sawPortraitDimensions = true;
+      runOrChainNudge();
+    }
   };
 
   const handleViewportChange = () => {
     const { orientation: nextOrientation, fromScreenOrientation } = readOrientation();
-    const currentWidth = readWindowWidth();
+    const dimensions = readViewportDimensions();
 
     // Without screen.orientation, opening or dismissing the software keyboard in
     // portrait can shrink innerHeight below innerWidth while innerWidth stays
@@ -197,32 +305,48 @@ export function installStandaloneRotationFix(): () => void {
       !fromScreenOrientation &&
       previousOrientation === "portrait" &&
       nextOrientation === "landscape" &&
+      (!pendingTransition || sawPortraitDimensions) &&
       lastWidth > 0 &&
-      currentWidth === lastWidth
+      dimensions.width === lastWidth
     ) {
       return;
     }
 
-    if (currentWidth > 0) {
-      lastWidth = currentWidth;
+    if (dimensions.width > 0) {
+      lastWidth = dimensions.width;
     }
 
     if (nextOrientation === "landscape") {
       previousOrientation = "landscape";
-      clearSettleTimer();
       cancelPendingNudge();
       return;
     }
 
     if (previousOrientation === "landscape") {
       previousOrientation = "portrait";
-      scheduleRecovery();
+      startPortraitTransition(dimensions);
       return;
     }
 
-    // Re-debounce while an in-flight landscape -> portrait rotation is still resizing.
-    if (settleTimer !== null) {
-      scheduleRecovery();
+    if (!pendingTransition || !hasPortraitDimensions(dimensions)) {
+      return;
+    }
+
+    sawPortraitDimensions = true;
+
+    // Slow rotation: safety-net timer already elapsed before portrait dimensions
+    // arrived. Recover immediately on arrival and close the transition window.
+    if (safetyTimer === null) {
+      clearTransition();
+      runOrChainNudge();
+      return;
+    }
+
+    // Within the active transition window: run Pass 1 as soon as portrait
+    // dimensions first arrive, or re-nudge if portrait dimensions changed after
+    // Pass 1 (without resetting the bounded safety-net timer).
+    if (!dimensionsEqual(lastNudgedDimensions, dimensions)) {
+      runOrChainNudge();
     }
   };
 
@@ -246,8 +370,15 @@ export function installStandaloneRotationFix(): () => void {
     landscapeMedia.addEventListener("change", handleViewportChange);
   }
 
+  const visualViewport = window.visualViewport;
+  const hasVisualViewportListener =
+    typeof visualViewport?.addEventListener === "function" &&
+    typeof visualViewport?.removeEventListener === "function";
+  if (hasVisualViewportListener) {
+    visualViewport.addEventListener("resize", handleViewportChange);
+  }
+
   return () => {
-    clearSettleTimer();
     cancelPendingNudge();
     window.removeEventListener("orientationchange", handleViewportChange);
     window.removeEventListener("resize", handleViewportChange);
@@ -256,6 +387,9 @@ export function installStandaloneRotationFix(): () => void {
     }
     if (hasMediaListener) {
       landscapeMedia.removeEventListener("change", handleViewportChange);
+    }
+    if (hasVisualViewportListener) {
+      visualViewport.removeEventListener("resize", handleViewportChange);
     }
   };
 }
