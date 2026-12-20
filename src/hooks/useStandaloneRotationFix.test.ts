@@ -4,15 +4,26 @@ import {
   installStandaloneRotationFix,
   isStandaloneDisplayMode,
   MAX_TRANSITION_WINDOW_MS,
-  POST_ANIMATION_SAFETY_DELAY_MS,
 } from "./useStandaloneRotationFix";
+
+interface FakeStyle {
+  minHeight: string;
+  position: string;
+  top: string;
+  left: string;
+  width: string;
+  height: string;
+  pointerEvents: string;
+  visibility: string;
+}
 
 class FakeHTMLElement {
   tagName: string;
   isContentEditable: boolean;
   contentEditable: string;
   id: string;
-  style: { minHeight: string };
+  attributes = new Map<string, string>();
+  style: FakeStyle;
   children: FakeHTMLElement[] = [];
   removed = false;
 
@@ -23,12 +34,30 @@ class FakeHTMLElement {
     id?: string;
     minHeight?: string;
   }) {
-    this.tagName = options?.tagName ?? "DIV";
+    this.tagName = (options?.tagName ?? "DIV").toUpperCase();
     this.isContentEditable = options?.isContentEditable ?? false;
     this.contentEditable = options?.contentEditable ?? "inherit";
     this.id = options?.id ?? "";
-    this.style = { minHeight: options?.minHeight ?? "" };
+    this.style = {
+      minHeight: options?.minHeight ?? "",
+      position: "",
+      top: "",
+      left: "",
+      width: "",
+      height: "",
+      pointerEvents: "",
+      visibility: "",
+    };
   }
+
+  setAttribute = vi.fn((name: string, value: string) => {
+    this.attributes.set(name, value);
+    if (name === "id") {
+      this.id = value;
+    }
+  });
+
+  getAttribute = vi.fn((name: string) => this.attributes.get(name) ?? null);
 
   cloneNode = vi.fn(() => {
     return new FakeHTMLElement({
@@ -43,13 +72,8 @@ class FakeHTMLElement {
     onReplaceTint?.(this, replacement);
   });
 
-  removeAttribute = vi.fn((name: string) => {
-    if (name === "id") {
-      this.id = "";
-    }
-  });
-
   appendChild = vi.fn((child: FakeHTMLElement) => {
+    child.removed = false;
     this.children.push(child);
     return child;
   });
@@ -72,7 +96,9 @@ interface FakeEnvironmentOptions {
   withVisualViewport?: boolean;
   initialScrollY?: number;
   initialMinHeight?: string;
+  extraScrollHeight?: number;
   withStatusBarTint?: boolean;
+  withBody?: boolean;
 }
 
 function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
@@ -85,7 +111,9 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
     withVisualViewport = true,
     initialScrollY = 0,
     initialMinHeight = "",
+    extraScrollHeight = 0,
     withStatusBarTint = true,
+    withBody = true,
   } = options;
 
   let isLandscape = initialOrientation === "landscape";
@@ -93,6 +121,7 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
   let innerWidth = isLandscape ? 852 : 393;
   let innerHeight = isLandscape ? 393 : 852;
   let scrollY = initialScrollY;
+  let scrollHeightReads = 0;
 
   const windowListeners = new Map<string, Set<() => void>>();
   const screenListeners = new Map<string, Set<() => void>>();
@@ -100,9 +129,10 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
   const landscapeMediaListeners = new Set<() => void>();
 
   const body = new FakeHTMLElement({ tagName: "BODY", minHeight: initialMinHeight });
-  let statusBarTint: FakeHTMLElement | null = withStatusBarTint
+  const initialStatusBarTint = withStatusBarTint
     ? new FakeHTMLElement({ tagName: "DIV", id: "statusbar-tint" })
     : null;
+  let statusBarTint: FakeHTMLElement | null = initialStatusBarTint;
   let tintReplaceCount = 0;
 
   onReplaceTint = (oldNode, nextNode) => {
@@ -118,16 +148,34 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
     }
   };
 
-  let activeElement: FakeHTMLElement | null = body;
+  let activeElement: FakeHTMLElement | null = withBody ? body : null;
+
+  const hasSpacerAttached = () =>
+    body.children.some(
+      (child) =>
+        child.tagName === "DIV" &&
+        child.attributes.get("aria-hidden") === "true" &&
+        child.style.position === "absolute" &&
+        child.style.top === "100%" &&
+        child.style.height === "1px",
+    );
 
   const scrollToHistory: Array<{
     x: number;
     y: number;
     minHeightAtCall: string;
+    spacerAttachedAtCall: boolean;
+    scrollHeightReadsAtCall: number;
   }> = [];
 
   const scrollTo = vi.fn((x: number, y: number) => {
-    scrollToHistory.push({ x, y, minHeightAtCall: body.style.minHeight });
+    scrollToHistory.push({
+      x,
+      y,
+      minHeightAtCall: body.style.minHeight,
+      spacerAttachedAtCall: hasSpacerAttached(),
+      scrollHeightReadsAtCall: scrollHeightReads,
+    });
     scrollY = y;
   });
 
@@ -233,22 +281,36 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
     }),
   };
 
+  const createdElements: FakeHTMLElement[] = [];
+  const createElement = vi.fn((tagName: string) => {
+    const el = new FakeHTMLElement({ tagName });
+    createdElements.push(el);
+    return el;
+  });
+
+  const getElementById = vi.fn((id: string) => {
+    if (id === "statusbar-tint") {
+      return statusBarTint;
+    }
+    return null;
+  });
+
   const fakeDocument = {
-    body,
+    body: withBody ? body : null,
     documentElement: {
+      get clientHeight() {
+        return innerHeight;
+      },
       get scrollHeight() {
-        return body.style.minHeight === "calc(100% + 1px)" ? innerHeight + 1 : innerHeight;
+        scrollHeightReads += 1;
+        return innerHeight + extraScrollHeight + (hasSpacerAttached() ? 1 : 0);
       },
     },
+    createElement,
     get activeElement() {
       return activeElement;
     },
-    getElementById: vi.fn((id: string) => {
-      if (id === "statusbar-tint") {
-        return statusBarTint;
-      }
-      return null;
-    }),
+    getElementById,
   };
 
   let nextRafId = 1;
@@ -297,6 +359,9 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
 
   return {
     body,
+    createElement,
+    createdElements,
+    getElementById,
     scrollTo,
     scrollToHistory,
     requestFrame,
@@ -306,6 +371,7 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
     fakeScreenOrientation,
     fakeVisualViewport,
     landscapeMedia,
+    initialStatusBarTint,
     get tintReplaceCount() {
       return tintReplaceCount;
     },
@@ -314,6 +380,9 @@ function setupFakeEnvironment(options: FakeEnvironmentOptions = {}) {
     },
     get pendingFrameCount() {
       return rafQueue.size;
+    },
+    get scrollHeightReads() {
+      return scrollHeightReads;
     },
     setActiveElement(element: FakeHTMLElement | null) {
       activeElement = element;
@@ -401,12 +470,13 @@ describe("useStandaloneRotationFix", () => {
     expect(env.addWindowListener).not.toHaveBeenCalled();
 
     env.rotateTo("portrait");
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS * 2);
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
     env.flushFrame();
 
     expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
+    expect(env.createElement).not.toHaveBeenCalled();
     expect(env.body.style.minHeight).toBe("");
+    expect(env.statusBarTint).toBe(env.initialStatusBarTint);
     cleanup();
   });
 
@@ -430,107 +500,141 @@ describe("useStandaloneRotationFix", () => {
     const env = setupFakeEnvironment({ initialOrientation: "portrait" });
     const cleanup = installStandaloneRotationFix();
 
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS * 2);
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
     expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
+    expect(env.createElement).not.toHaveBeenCalled();
 
     env.rotateTo("landscape");
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS * 2);
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
     env.flushFrame();
 
     expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
+    expect(env.createElement).not.toHaveBeenCalled();
     expect(env.body.style.minHeight).toBe("");
+    expect(env.body.children).toHaveLength(0);
     cleanup();
   });
 
-  it("fires Pass 1 immediately (0ms) when landscape -> portrait already has portrait dimensions and runs Pass 2 at 350ms", () => {
+  it("recovers immediately (0ms, single pass) with an out-of-flow 1px spacer without mutating body.style.minHeight or #statusbar-tint", () => {
     const env = setupFakeEnvironment({
       initialOrientation: "portrait",
-      initialMinHeight: "480px",
+      initialMinHeight: "",
     });
     const cleanup = installStandaloneRotationFix();
+    const initialTint = env.initialStatusBarTint;
 
     // Rotate portrait -> landscape first (no nudge).
     env.rotateTo("landscape");
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
+    vi.advanceTimersByTime(350);
     expect(env.scrollTo).not.toHaveBeenCalled();
 
     // Rotate landscape -> portrait with all events firing together at 0ms.
-    // Pass 1 must run immediately (0ms) once — not duplicated by screen/media/resize/visualViewport.
+    // Single pass must run immediately once — not duplicated by screen/media/resize/visualViewport.
     env.rotateTo("portrait");
-    expect(env.tintReplaceCount).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(env.body.style.minHeight).toBe("");
+    expect(env.statusBarTint).toBe(initialTint);
+    expect(env.tintReplaceCount).toBe(0);
+    expect(env.getElementById).not.toHaveBeenCalled();
+    expect(initialTint?.cloneNode).not.toHaveBeenCalled();
+    expect(initialTint?.replaceWith).not.toHaveBeenCalled();
+
+    // Exact 1px out-of-flow spacer appended to document.body.
+    expect(env.createElement).toHaveBeenCalledTimes(1);
+    expect(env.createElement).toHaveBeenCalledWith("div");
     expect(env.body.children).toHaveLength(1);
-    expect(env.body.children[0].id).toBe("");
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
+    const spacer = env.body.children[0];
+    expect(spacer.tagName).toBe("DIV");
+    expect(spacer.getAttribute("aria-hidden")).toBe("true");
+    expect(spacer.style.position).toBe("absolute");
+    expect(spacer.style.top).toBe("100%");
+    expect(spacer.style.left).toBe("0");
+    expect(spacer.style.width).toBe("1px");
+    expect(spacer.style.height).toBe("1px");
+    expect(spacer.style.pointerEvents).toBe("none");
+    expect(spacer.style.visibility).toBe("hidden");
+
+    // Layout flushed (needsSpacer check + post-append flush = 2 scrollHeight reads) before scrollTo(0, 1).
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
     expect(env.scrollToHistory[0]).toEqual({
       x: 0,
       y: 1,
-      minHeightAtCall: "calc(100% + 1px)",
+      minHeightAtCall: "",
+      spacerAttachedAtCall: true,
+      scrollHeightReadsAtCall: 2,
     });
+    expect(env.pendingFrameCount).toBe(1);
 
-    // Frame 1 commits the 1px expansion + scrollY = 1 to iOS UIProcess without resetting yet.
+    // Frame 1 commits scrollY = 1 with spacer still attached.
     env.flushFrame();
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
     expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
     expect(env.body.children).toHaveLength(1);
-    expect(env.pendingFrameCount).toBe(2);
+    expect(env.body.children[0]).toBe(spacer);
+    expect(env.body.style.minHeight).toBe("");
+    expect(env.pendingFrameCount).toBe(1);
 
-    // Frame 2 resets scroll to (0, 0) while still expanded, restores minHeight,
-    // and removes the temporary statusbar-tint flash element.
+    // Frame 2 resets scroll to (0, 0) while spacer is still attached, then removes spacer.
     env.flushFrame();
     expect(env.scrollTo).toHaveBeenCalledTimes(2);
     expect(env.scrollToHistory[1]).toEqual({
       x: 0,
       y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
+      minHeightAtCall: "",
+      spacerAttachedAtCall: true,
+      scrollHeightReadsAtCall: 2,
     });
     expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("480px");
+    expect(spacer.removed).toBe(true);
     expect(env.body.children).toHaveLength(0);
+    expect(env.body.style.minHeight).toBe("");
     expect(env.pendingFrameCount).toBe(0);
 
-    // Pass 2 safety net has not fired yet at 349ms.
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS - 1);
+    // No second nudge at 350ms, MAX_TRANSITION_WINDOW_MS, or on subsequent portrait resizes.
+    vi.advanceTimersByTime(350);
     expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.tintReplaceCount).toBe(1);
-
-    // Final 1ms triggers Pass 2 at exact 350ms from transition start.
-    vi.advanceTimersByTime(1);
-    expect(env.tintReplaceCount).toBe(2);
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    expect(env.scrollToHistory[2]).toEqual({
-      x: 0,
-      y: 1,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-    expect(env.scrollToHistory[3]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("480px");
-    expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-
-    // Transition window is now closed; later portrait resizes must not nudge again.
     env.setDimensions(393, 840, false);
     env.emitResize();
+    env.emitVisualViewportResize();
     vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-    expect(env.tintReplaceCount).toBe(2);
+    expect(env.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env.createElement).toHaveBeenCalledTimes(1);
+    expect(env.statusBarTint).toBe(initialTint);
+    expect(env.tintReplaceCount).toBe(0);
 
     cleanup();
   });
 
-  it("waits for portrait dimensions when orientationchange fires before dimensions flip, then fires Pass 1 immediately at 0ms on resize or visualViewport resize", () => {
+  it("triggers recovery immediately after cold landscape launch -> portrait rotation without touching existing body.style.minHeight", () => {
+    const env = setupFakeEnvironment({
+      initialOrientation: "landscape",
+      initialMinHeight: "480px",
+    });
+    const cleanup = installStandaloneRotationFix();
+
+    env.rotateTo("portrait");
+    expect(env.scrollTo).toHaveBeenCalledTimes(1);
+    expect(env.scrollTo).toHaveBeenCalledWith(0, 1);
+    expect(env.body.style.minHeight).toBe("480px");
+    expect(env.body.children).toHaveLength(1);
+
+    env.flushFrame();
+    expect(env.scrollTo).toHaveBeenCalledTimes(1);
+    expect(window.scrollY).toBe(1);
+    expect(env.body.children).toHaveLength(1);
+
+    env.flushFrame();
+    expect(env.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    expect(window.scrollY).toBe(0);
+    expect(env.body.children).toHaveLength(0);
+    expect(env.body.style.minHeight).toBe("480px");
+    expect(env.pendingFrameCount).toBe(0);
+
+    cleanup();
+  });
+
+  it("waits for portrait dimensions when orientationchange fires before dimensions flip, then recovers once on resize or visualViewport.resize", () => {
     // Subcase 1: window.resize delivers portrait dimensions.
     const env = setupFakeEnvironment({ initialOrientation: "landscape" });
     const cleanup = installStandaloneRotationFix();
@@ -539,30 +643,32 @@ describe("useStandaloneRotationFix", () => {
     env.setScreenOrientation("portrait");
     env.emitOrientationChange();
     expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
+    expect(env.createElement).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
 
-    // 80ms later, resize delivers portrait dimensions -> Pass 1 runs immediately (0ms after resize).
+    // 80ms later, resize delivers portrait dimensions -> single pass runs immediately.
     vi.advanceTimersByTime(80);
     env.setDimensions(393, 852, false);
     env.emitResize();
+    expect(vi.getTimerCount()).toBe(0);
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
     expect(env.scrollTo).toHaveBeenCalledWith(0, 1);
-    expect(env.tintReplaceCount).toBe(1);
+    expect(env.body.children).toHaveLength(1);
 
     env.flushFrame();
     env.flushFrame();
     expect(env.scrollTo).toHaveBeenCalledTimes(2);
     expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    expect(env.body.children).toHaveLength(0);
 
-    // Bounded safety net fires at 350ms from orientationchange (270ms after the 80ms resize).
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS - 80 - 1);
+    // Subsequent portrait resizes (same or changed height) and timers must NOT nudge again.
+    env.emitResize();
+    env.setDimensions(393, 840, false);
+    env.emitResize();
+    env.emitVisualViewportResize();
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
     expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    vi.advanceTimersByTime(1);
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 1);
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
+    expect(env.createElement).toHaveBeenCalledTimes(1);
     cleanup();
 
     // Subcase 2: visualViewport.resize delivers portrait dimensions first.
@@ -572,406 +678,109 @@ describe("useStandaloneRotationFix", () => {
     env2.setScreenOrientation("portrait");
     env2.emitOrientationChange();
     expect(env2.scrollTo).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
 
     vi.advanceTimersByTime(40);
     env2.setDimensions(393, 852, false);
     env2.emitVisualViewportResize();
+    expect(vi.getTimerCount()).toBe(0);
     expect(env2.scrollTo).toHaveBeenCalledTimes(1);
     expect(env2.scrollTo).toHaveBeenCalledWith(0, 1);
+    expect(env2.body.children).toHaveLength(1);
 
-    // Subsequent window.resize with the exact same dimensions does not duplicate Pass 1.
+    // Subsequent window.resize with same or different portrait dimensions does not nudge again.
+    env2.emitResize();
+    env2.setDimensions(393, 840, false);
     env2.emitResize();
     expect(env2.scrollTo).toHaveBeenCalledTimes(1);
 
     env2.flushFrame();
     env2.flushFrame();
+    expect(env2.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env2.body.children).toHaveLength(0);
     cleanup2();
   });
 
-  it("does not re-debounce the 350ms safety net on intermediate resizes and allows a clean re-nudge if portrait dimensions change", () => {
+  it("skips creating a spacer on already-scrollable pages while still completing the double-rAF scroll nudge and mid-nudge cancellation", () => {
+    // Subcase 1: normal completion without spacer.
     const env = setupFakeEnvironment({
       initialOrientation: "landscape",
-      initialMinHeight: "240px",
+      extraScrollHeight: 400,
     });
     const cleanup = installStandaloneRotationFix();
 
-    // t=0: orientationchange arrives with intermediate portrait dimensions (393x800).
-    env.setScreenOrientation("portrait");
-    env.setDimensions(393, 800, false);
-    env.emitOrientationChange();
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 1);
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.body.style.minHeight).toBe("240px");
-
-    // t=150ms: duplicate resize with unchanged dimensions (393x800) does nothing and does not delay safety net.
-    vi.advanceTimersByTime(150);
-    env.emitResize();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-
-    // t=200ms: second portrait resize arrives with changed dimensions (393x852) -> clean re-nudge, no timer reset.
-    vi.advanceTimersByTime(50);
-    env.setDimensions(393, 852, false);
-    env.emitResize();
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 1);
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-    expect(env.body.style.minHeight).toBe("240px");
-
-    // t=350ms (150ms after the t=200ms resize, 350ms from transition start): safety net still fires on schedule!
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS - 200 - 1);
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-    vi.advanceTimersByTime(1);
-    expect(env.scrollTo).toHaveBeenCalledTimes(5);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 1);
-
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(6);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
-    expect(env.body.style.minHeight).toBe("240px");
-    cleanup();
-  });
-
-  it("does not clobber an in-flight Pass 1 when Pass 2 fires between rAF1 and rAF2, chaining Pass 2 cleanly after rAF2", () => {
-    const env = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      initialMinHeight: "300px",
-    });
-    const cleanup = installStandaloneRotationFix();
-
-    // Pass 1 starts immediately at t=0.
     env.rotateTo("portrait");
+    expect(env.createElement).not.toHaveBeenCalled();
+    expect(env.body.children).toHaveLength(0);
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
     expect(env.scrollToHistory[0]).toEqual({
       x: 0,
       y: 1,
-      minHeightAtCall: "calc(100% + 1px)",
+      minHeightAtCall: "",
+      spacerAttachedAtCall: false,
+      scrollHeightReadsAtCall: 1,
     });
-
-    // Advance past Frame 1 so Pass 1 is between rAF1 and rAF2.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(env.pendingFrameCount).toBe(2);
-
-    // Safety net fires at 350ms while Pass 1 is mid-flight -> must NOT clobber Pass 1!
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(env.cancelFrame).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(1);
-
-    // Frame 2 finishes Pass 1 cleanly (scrollTo(0, 0) + restore original minHeight)
-    // and schedules Pass 2 on the next frame so Frame 2 commits scrollY = 0 first.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.scrollToHistory[1]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("300px");
-    expect(env.body.children).toHaveLength(0);
     expect(env.pendingFrameCount).toBe(1);
 
-    // Frame 3 starts Pass 2 from a clean committed scrollY = 0 baseline.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    expect(env.scrollToHistory[2]).toEqual({
-      x: 0,
-      y: 1,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(env.tintReplaceCount).toBe(2);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-
-    // Frame 4 & Frame 5 complete Pass 2 and restore the original "300px" minHeight.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-    expect(env.scrollToHistory[3]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("300px");
-    expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-
-    cleanup();
-  });
-
-  it("chains a changed-dimensions portrait resize cleanly via followUpRaf when it arrives between Frame 1 and Frame 2 of Pass 1", () => {
-    const env = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      initialMinHeight: "240px",
-    });
-    const cleanup = installStandaloneRotationFix();
-
-    // t=0: Pass 1 starts with intermediate portrait dimensions (393x800).
-    env.setScreenOrientation("portrait");
-    env.setDimensions(393, 800, false);
-    env.emitOrientationChange();
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(env.scrollToHistory[0]).toEqual({
-      x: 0,
-      y: 1,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(env.tintReplaceCount).toBe(1);
-    expect(env.pendingFrameCount).toBe(2);
-
-    // Advance past Frame 1 so Pass 1 is between Frame 1 and Frame 2.
+    // Frame 1 keeps scrollY = 1.
     env.flushFrame();
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
     expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(env.pendingFrameCount).toBe(2);
-
-    // Changed portrait dimensions (393x852) arrive mid-flight -> must NOT clobber Pass 1.
-    vi.advanceTimersByTime(50);
-    env.setDimensions(393, 852, false);
-    env.emitResize();
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(env.cancelFrame).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(1);
-
-    // Frame 2 finishes Pass 1 cleanly and schedules the follow-up on Frame 3 via followUpRaf.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.scrollToHistory[1]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("240px");
-    expect(env.body.children).toHaveLength(0);
     expect(env.pendingFrameCount).toBe(1);
 
-    // Another changed resize during the 1-frame gap while followUpRaf is pending is coalesced.
-    env.setDimensions(393, 850, false);
-    env.emitResize();
-    env.setDimensions(393, 852, false);
-    env.emitResize();
-    expect(env.pendingFrameCount).toBe(1);
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-
-    // Frame 3 starts the chained follow-up nudge from a clean scrollY = 0 baseline.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    expect(env.scrollToHistory[2]).toEqual({
-      x: 0,
-      y: 1,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(env.tintReplaceCount).toBe(2);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(env.pendingFrameCount).toBe(2);
-
-    // Frame 4 & Frame 5 complete the follow-up nudge cleanly.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-    expect(env.scrollToHistory[3]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("240px");
-    expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-
-    // Duplicate resize with the already-nudged 393x852 dimensions does not re-nudge.
-    env.emitResize();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-
-    cleanup();
-  });
-
-  it("cancels a queued follow-up when rotating back to landscape between Frame 1 and Frame 2, or rotating/unmounting during the Frame 2 -> Frame 3 gap", () => {
-    // Subcase (a): rotating back to landscape while Pass 2 is queued between Frame 1 and Frame 2.
-    const envA = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      initialMinHeight: "310px",
-    });
-    const cleanupA = installStandaloneRotationFix();
-
-    envA.rotateTo("portrait");
-    expect(envA.scrollTo).toHaveBeenCalledTimes(1);
-    envA.flushFrame();
-    expect(envA.pendingFrameCount).toBe(2);
-
-    // Queue Pass 2 while Pass 1 is between Frame 1 and Frame 2.
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    expect(envA.scrollTo).toHaveBeenCalledTimes(1);
-
-    // Rotating back to landscape must reset scrollY, restore minHeight, and drop the queued follow-up.
-    envA.rotateTo("landscape");
-    expect(envA.scrollTo).toHaveBeenCalledTimes(2);
-    expect(envA.scrollToHistory[1]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(envA.body.style.minHeight).toBe("310px");
-    expect(envA.body.children).toHaveLength(0);
-    expect(envA.pendingFrameCount).toBe(0);
-    expect(envA.cancelFrame).toHaveBeenCalledTimes(2);
-
-    envA.flushFrame();
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    expect(envA.scrollTo).toHaveBeenCalledTimes(2);
-    expect(envA.tintReplaceCount).toBe(1);
-    cleanupA();
-
-    // Subcase (b1): rotating back to landscape during the 1-frame gap (followUpRaf pending).
-    const envB1 = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      initialMinHeight: "310px",
-    });
-    const cleanupB1 = installStandaloneRotationFix();
-
-    envB1.rotateTo("portrait");
-    envB1.flushFrame();
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    envB1.flushFrame();
-    expect(envB1.scrollTo).toHaveBeenCalledTimes(2);
-    expect(window.scrollY).toBe(0);
-    expect(envB1.body.style.minHeight).toBe("310px");
-    expect(envB1.pendingFrameCount).toBe(1);
-
-    envB1.rotateTo("landscape");
-    expect(envB1.pendingFrameCount).toBe(0);
-    expect(envB1.cancelFrame).toHaveBeenCalledTimes(1);
-    expect(envB1.scrollTo).toHaveBeenCalledTimes(2);
-    expect(envB1.body.style.minHeight).toBe("310px");
-
-    envB1.flushFrame();
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    expect(envB1.scrollTo).toHaveBeenCalledTimes(2);
-    expect(envB1.tintReplaceCount).toBe(1);
-    cleanupB1();
-
-    // Subcase (b2): unmounting during the 1-frame gap (followUpRaf pending).
-    const envB2 = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      initialMinHeight: "310px",
-    });
-    const cleanupB2 = installStandaloneRotationFix();
-
-    envB2.rotateTo("portrait");
-    envB2.flushFrame();
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    envB2.flushFrame();
-    expect(envB2.scrollTo).toHaveBeenCalledTimes(2);
-    expect(envB2.pendingFrameCount).toBe(1);
-
-    cleanupB2();
-    expect(envB2.pendingFrameCount).toBe(0);
-    expect(envB2.cancelFrame).toHaveBeenCalledTimes(1);
-    expect(envB2.scrollTo).toHaveBeenCalledTimes(2);
-    expect(envB2.body.style.minHeight).toBe("310px");
-
-    envB2.flushFrame();
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    expect(envB2.scrollTo).toHaveBeenCalledTimes(2);
-    expect(envB2.tintReplaceCount).toBe(1);
-  });
-
-  it("handles slow rotation where portrait dimensions arrive after 350ms and expires cleanly if dimensions never arrive", () => {
-    // Subcase 1: portrait dimensions arrive at 500ms (> 350ms, < MAX_TRANSITION_WINDOW_MS).
-    const env = setupFakeEnvironment({ initialOrientation: "landscape" });
-    const cleanup = installStandaloneRotationFix();
-
-    env.setScreenOrientation("portrait");
-    env.emitOrientationChange();
-
-    // At 350ms, dimensions are still landscape (852x393) -> no nudge yet, stays armed.
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
-
-    // At 500ms, portrait dimensions arrive -> recovers immediately and closes transition.
-    vi.advanceTimersByTime(150);
-    env.setDimensions(393, 852, false);
-    env.emitResize();
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(env.scrollTo).toHaveBeenCalledWith(0, 1);
-    expect(env.tintReplaceCount).toBe(1);
-
-    env.flushFrame();
+    // Frame 2 resets to (0, 0).
     env.flushFrame();
     expect(env.scrollTo).toHaveBeenCalledTimes(2);
     expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
-
-    // Transition is closed; subsequent portrait resizes must not nudge again.
-    env.setDimensions(393, 840, false);
-    env.emitResize();
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS * 2);
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.tintReplaceCount).toBe(1);
+    expect(window.scrollY).toBe(0);
+    expect(env.pendingFrameCount).toBe(0);
     cleanup();
 
-    // Subcase 2: portrait dimensions NEVER arrive -> upper bound expires cleanly.
-    const env2 = setupFakeEnvironment({ initialOrientation: "landscape" });
+    // Subcase 2: rotating back to landscape mid-nudge (before Frame 1) still resets scrollTo(0, 0).
+    const env2 = setupFakeEnvironment({
+      initialOrientation: "landscape",
+      extraScrollHeight: 400,
+    });
     const cleanup2 = installStandaloneRotationFix();
 
-    env2.setScreenOrientation("portrait");
-    env2.emitOrientationChange();
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    expect(env2.scrollTo).not.toHaveBeenCalled();
-
-    // Unrelated portrait resize minutes later must NOT trigger a stale transition.
-    vi.advanceTimersByTime(60_000);
-    env2.setDimensions(393, 852, false);
-    env2.emitResize();
-    expect(env2.scrollTo).not.toHaveBeenCalled();
-    expect(env2.tintReplaceCount).toBe(0);
-    cleanup2();
-  });
-
-  it("triggers recovery immediately after cold landscape launch -> portrait rotation", () => {
-    const env = setupFakeEnvironment({ initialOrientation: "landscape" });
-    const cleanup = installStandaloneRotationFix();
-
-    env.rotateTo("portrait");
-    expect(env.scrollTo).toHaveBeenCalledWith(0, 1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-
-    // Frame 1 preserves scrollY = 1 and expanded minHeight.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
+    env2.rotateTo("portrait");
+    expect(env2.createElement).not.toHaveBeenCalled();
     expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
 
-    // Frame 2 resets scrollY to 0 and restores minHeight.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    env2.rotateTo("landscape");
+    expect(env2.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env2.scrollTo).toHaveBeenLastCalledWith(0, 0);
     expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("");
-    expect(env.pendingFrameCount).toBe(0);
+    expect(env2.pendingFrameCount).toBe(0);
+    expect(env2.cancelFrame).toHaveBeenCalledTimes(1);
+    env2.flushFrame();
+    expect(env2.scrollTo).toHaveBeenCalledTimes(2);
+    cleanup2();
 
-    cleanup();
+    // Subcase 3: unmounting mid-nudge (between Frame 1 and Frame 2) still resets scrollTo(0, 0).
+    const env3 = setupFakeEnvironment({
+      initialOrientation: "landscape",
+      extraScrollHeight: 400,
+    });
+    const cleanup3 = installStandaloneRotationFix();
+
+    env3.rotateTo("portrait");
+    env3.flushFrame();
+    expect(env3.createElement).not.toHaveBeenCalled();
+    expect(window.scrollY).toBe(1);
+    expect(env3.pendingFrameCount).toBe(1);
+
+    cleanup3();
+    expect(env3.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env3.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    expect(window.scrollY).toBe(0);
+    expect(env3.pendingFrameCount).toBe(0);
+    expect(env3.cancelFrame).toHaveBeenCalledTimes(1);
+    env3.flushFrame();
+    expect(env3.scrollTo).toHaveBeenCalledTimes(2);
   });
 
-  it("scrolls directly to (0, 0) without mutating body.style.minHeight when window.scrollY > 0", () => {
+  it("scrolls directly to (0, 0) without creating a spacer when window.scrollY > 0", () => {
     const env = setupFakeEnvironment({
       initialOrientation: "landscape",
       initialScrollY: 42,
@@ -981,132 +790,255 @@ describe("useStandaloneRotationFix", () => {
 
     env.rotateTo("portrait");
 
-    expect(env.tintReplaceCount).toBe(1);
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
     expect(env.scrollTo).toHaveBeenCalledWith(0, 0);
+    expect(window.scrollY).toBe(0);
+    expect(env.createElement).not.toHaveBeenCalled();
+    expect(env.body.children).toHaveLength(0);
     expect(env.body.style.minHeight).toBe("");
+    expect(env.pendingFrameCount).toBe(0);
+    expect(env.tintReplaceCount).toBe(0);
 
-    env.flushFrame();
-    env.flushFrame();
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(env.body.children).toHaveLength(0);
-
-    // If scrollY is non-zero again when Pass 2 fires, Pass 2 also resets directly without minHeight mutation.
-    env.setScrollY(18);
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    expect(env.tintReplaceCount).toBe(2);
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
-    expect(env.body.style.minHeight).toBe("");
-
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.body.children).toHaveLength(0);
     cleanup();
   });
 
-  it("cancels a pending portrait transition if rotated back to landscape before portrait dimensions arrive", () => {
+  it("expires cleanly at 1500ms if portrait dimensions never arrive, and cancels expiryTimer on unmount", () => {
+    // Subcase 1: portrait dimensions arrive before expiry (500ms) -> recovers once.
     const env = setupFakeEnvironment({ initialOrientation: "landscape" });
     const cleanup = installStandaloneRotationFix();
 
     env.setScreenOrientation("portrait");
     env.emitOrientationChange();
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS - 50);
-
-    env.rotateTo("landscape");
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-
-    expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
-    expect(env.body.style.minHeight).toBe("");
-    cleanup();
-  });
-
-  it("cancels a pending portrait transition without screen.orientation if rotated back to landscape before portrait dimensions arrive", () => {
-    const env = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      withScreenOrientation: false,
-    });
-    const cleanup = installStandaloneRotationFix();
-
-    // Rotate landscape -> portrait while dimensions are still 852x393 (matchMedia flipped first).
-    env.setDimensions(852, 393, false);
-    env.emitLandscapeMediaChange();
-    expect(env.scrollTo).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(1);
 
-    // Rotate back to landscape while dimensions are still 852x393 (same innerWidth === lastWidth).
-    // The keyboard guard must NOT suppress this cancellation because portrait dimensions never arrived.
-    env.setDimensions(852, 393, true);
-    env.emitLandscapeMediaChange();
-    expect(vi.getTimerCount()).toBe(0);
-
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
+    vi.advanceTimersByTime(500);
     expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
 
-    // A genuine landscape -> portrait rotation afterward still triggers recovery cleanly.
-    env.rotateTo("portrait", ["media", "resize", "visualViewport"]);
+    env.setDimensions(393, 852, false);
+    env.emitResize();
+    expect(vi.getTimerCount()).toBe(0);
     expect(env.scrollTo).toHaveBeenCalledTimes(1);
     expect(env.scrollTo).toHaveBeenCalledWith(0, 1);
+
     env.flushFrame();
     env.flushFrame();
     expect(env.scrollTo).toHaveBeenCalledTimes(2);
     expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
-
+    expect(env.body.children).toHaveLength(0);
     cleanup();
+
+    // Subcase 2: portrait dimensions never arrive -> expires at MAX_TRANSITION_WINDOW_MS (1500ms).
+    const env2 = setupFakeEnvironment({ initialOrientation: "landscape" });
+    const cleanup2 = installStandaloneRotationFix();
+
+    env2.setScreenOrientation("portrait");
+    env2.emitOrientationChange();
+    expect(vi.getTimerCount()).toBe(1);
+
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS - 1);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(env2.scrollTo).not.toHaveBeenCalled();
+
+    // Late portrait resize after expiry must not trigger a stale nudge.
+    env2.setDimensions(393, 852, false);
+    env2.emitResize();
+    expect(env2.scrollTo).not.toHaveBeenCalled();
+    expect(env2.createElement).not.toHaveBeenCalled();
+    cleanup2();
+
+    // Subcase 3: unmount while expiryTimer is pending cancels it (1 -> 0).
+    const env3 = setupFakeEnvironment({ initialOrientation: "landscape" });
+    const cleanup3 = installStandaloneRotationFix();
+
+    env3.setScreenOrientation("portrait");
+    env3.emitOrientationChange();
+    expect(vi.getTimerCount()).toBe(1);
+
+    cleanup3();
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
+    env3.setDimensions(393, 852, false);
+    env3.emitResize();
+    expect(env3.scrollTo).not.toHaveBeenCalled();
+    expect(env3.createElement).not.toHaveBeenCalled();
   });
 
-  it("closes the transition at 350ms without arming expiryTimer if a virtual keyboard shrinks the viewport after Pass 1", () => {
+  it("cancels pendingTransition and expiryTimer if rotated back to landscape before portrait dimensions arrive (with and without screen.orientation)", () => {
+    // Subcase 1: with screen.orientation.
     const env = setupFakeEnvironment({
       initialOrientation: "landscape",
       withScreenOrientation: true,
     });
     const cleanup = installStandaloneRotationFix();
 
-    // t=0: Pass 1 runs with full portrait dimensions (393x852).
-    env.rotateTo("portrait");
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(env.tintReplaceCount).toBe(1);
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.pendingFrameCount).toBe(0);
+    env.setScreenOrientation("portrait");
+    env.emitOrientationChange();
     expect(vi.getTimerCount()).toBe(1);
 
-    // Before t=350ms, virtual keyboard shrinks viewport to 393x320 while screen.orientation stays portrait-primary.
-    vi.advanceTimersByTime(200);
-    const input = new FakeHTMLElement({ tagName: "INPUT" });
-    env.setActiveElement(input);
-    env.setDimensions(393, 320, true);
-    env.emitVisualViewportResize();
-    env.emitResize();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.tintReplaceCount).toBe(1);
-
-    // t=350ms: safetyTimer fires, sees sawPortraitDimensions is already true, and closes the transition (no expiryTimer).
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS - 200);
-    expect(vi.getTimerCount()).toBe(0);
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.tintReplaceCount).toBe(1);
-
-    // t=900ms: dismissing the keyboard restores 393x852 and must trigger zero nudges.
-    vi.advanceTimersByTime(550);
-    env.setActiveElement(env.body);
-    env.setDimensions(393, 852, false);
-    env.emitLandscapeMediaChange();
-    env.emitVisualViewportResize();
-    env.emitResize();
-
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.tintReplaceCount).toBe(1);
-    expect(env.pendingFrameCount).toBe(0);
+    env.rotateTo("landscape");
     expect(vi.getTimerCount()).toBe(0);
 
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
+    expect(env.scrollTo).not.toHaveBeenCalled();
+    expect(env.createElement).not.toHaveBeenCalled();
     cleanup();
+
+    // Subcase 2: without screen.orientation (width stays 852 while matchMedia flips portrait -> landscape).
+    const env2 = setupFakeEnvironment({
+      initialOrientation: "landscape",
+      withScreenOrientation: false,
+    });
+    const cleanup2 = installStandaloneRotationFix();
+
+    // Rotate landscape -> portrait while dimensions are still 852x393 (matchMedia flipped first).
+    env2.setDimensions(852, 393, false);
+    env2.emitLandscapeMediaChange();
+    expect(env2.scrollTo).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+
+    // Rotate back to landscape while dimensions are still 852x393 (same innerWidth === lastWidth).
+    // The keyboard guard must NOT suppress this cancellation while pendingTransition is armed.
+    env2.setDimensions(852, 393, true);
+    env2.emitLandscapeMediaChange();
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
+    expect(env2.scrollTo).not.toHaveBeenCalled();
+
+    // A genuine landscape -> portrait rotation afterward still recovers cleanly.
+    env2.rotateTo("portrait", ["media", "resize", "visualViewport"]);
+    expect(env2.scrollTo).toHaveBeenCalledTimes(1);
+    expect(env2.scrollTo).toHaveBeenCalledWith(0, 1);
+    env2.flushFrame();
+    env2.flushFrame();
+    expect(env2.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env2.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    expect(env2.body.children).toHaveLength(0);
+    cleanup2();
   });
 
-  it("does not trigger on virtual keyboard open/close in portrait (including visualViewport resize, with or without screen.orientation)", () => {
+  it("resets scrollTo(0, 0) and removes activeSpacer when rotating back to landscape or unmounting mid-nudge (before Frame 1 and between Frame 1 & Frame 2)", () => {
+    // Subcase 1: unmount before Frame 1.
+    const env1 = setupFakeEnvironment({ initialOrientation: "landscape" });
+    const cleanup1 = installStandaloneRotationFix();
+
+    env1.rotateTo("portrait");
+    expect(env1.scrollTo).toHaveBeenCalledTimes(1);
+    expect(env1.body.children).toHaveLength(1);
+    expect(env1.pendingFrameCount).toBe(1);
+    const spacer1 = env1.body.children[0];
+
+    cleanup1();
+    expect(env1.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env1.scrollToHistory[1]).toEqual({
+      x: 0,
+      y: 0,
+      minHeightAtCall: "",
+      spacerAttachedAtCall: true,
+      scrollHeightReadsAtCall: 2,
+    });
+    expect(window.scrollY).toBe(0);
+    expect(spacer1.removed).toBe(true);
+    expect(env1.body.children).toHaveLength(0);
+    expect(env1.pendingFrameCount).toBe(0);
+    expect(env1.cancelFrame).toHaveBeenCalledTimes(1);
+    expect(env1.removeWindowListener).toHaveBeenCalledWith("orientationchange", expect.any(Function));
+    expect(env1.removeWindowListener).toHaveBeenCalledWith("resize", expect.any(Function));
+    expect(env1.fakeScreenOrientation.removeEventListener).toHaveBeenCalledWith(
+      "change",
+      expect.any(Function),
+    );
+    expect(env1.landscapeMedia.removeEventListener).toHaveBeenCalledWith(
+      "change",
+      expect.any(Function),
+    );
+    expect(env1.fakeVisualViewport.removeEventListener).toHaveBeenCalledWith(
+      "resize",
+      expect.any(Function),
+    );
+
+    // Further frames and rotations after unmount must do nothing.
+    env1.flushFrame();
+    env1.rotateTo("landscape");
+    env1.rotateTo("portrait");
+    expect(env1.scrollTo).toHaveBeenCalledTimes(2);
+
+    // Subcase 2: unmount between Frame 1 and Frame 2.
+    const env2 = setupFakeEnvironment({ initialOrientation: "landscape" });
+    const cleanup2 = installStandaloneRotationFix();
+
+    env2.rotateTo("portrait");
+    env2.flushFrame();
+    expect(window.scrollY).toBe(1);
+    expect(env2.body.children).toHaveLength(1);
+    expect(env2.pendingFrameCount).toBe(1);
+    const spacer2 = env2.body.children[0];
+
+    cleanup2();
+    expect(env2.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env2.scrollToHistory[1]).toEqual({
+      x: 0,
+      y: 0,
+      minHeightAtCall: "",
+      spacerAttachedAtCall: true,
+      scrollHeightReadsAtCall: 2,
+    });
+    expect(window.scrollY).toBe(0);
+    expect(spacer2.removed).toBe(true);
+    expect(env2.body.children).toHaveLength(0);
+    expect(env2.pendingFrameCount).toBe(0);
+    expect(env2.cancelFrame).toHaveBeenCalledTimes(1);
+    env2.flushFrame();
+    expect(env2.scrollTo).toHaveBeenCalledTimes(2);
+
+    // Subcase 3: rotate back to landscape before Frame 1, then rotate portrait again.
+    const env3 = setupFakeEnvironment({ initialOrientation: "landscape" });
+    const cleanup3 = installStandaloneRotationFix();
+
+    env3.rotateTo("portrait");
+    const spacer3a = env3.body.children[0];
+    expect(window.scrollY).toBe(1);
+
+    env3.rotateTo("landscape");
+    expect(env3.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env3.scrollToHistory[1].spacerAttachedAtCall).toBe(true);
+    expect(window.scrollY).toBe(0);
+    expect(spacer3a.removed).toBe(true);
+    expect(env3.body.children).toHaveLength(0);
+    expect(env3.pendingFrameCount).toBe(0);
+
+    // Subcase 4: rotate portrait, advance to Frame 1, rotate landscape between Frame 1 & Frame 2, then portrait again.
+    env3.rotateTo("portrait");
+    const spacer3b = env3.body.children[0];
+    env3.flushFrame();
+    expect(window.scrollY).toBe(1);
+    expect(env3.body.children).toHaveLength(1);
+
+    env3.rotateTo("landscape");
+    expect(env3.scrollTo).toHaveBeenCalledTimes(4);
+    expect(env3.scrollToHistory[3].spacerAttachedAtCall).toBe(true);
+    expect(window.scrollY).toBe(0);
+    expect(spacer3b.removed).toBe(true);
+    expect(env3.body.children).toHaveLength(0);
+    expect(env3.pendingFrameCount).toBe(0);
+
+    // Subsequent portrait rotation completes cleanly with no leaked spacers.
+    env3.rotateTo("portrait");
+    expect(env3.body.children).toHaveLength(1);
+    env3.flushFrame();
+    env3.flushFrame();
+    expect(window.scrollY).toBe(0);
+    expect(env3.body.children).toHaveLength(0);
+    expect(env3.pendingFrameCount).toBe(0);
+    cleanup3();
+  });
+
+  it("does not trigger on virtual keyboard open/close in portrait (with or without screen.orientation, including visualViewport resize and blurred dismissal)", () => {
     // Case 1: modern iOS with screen.orientation staying portrait-primary and visualViewport resizing.
     const envWithScreen = setupFakeEnvironment({
       initialOrientation: "portrait",
@@ -1130,10 +1062,10 @@ describe("useStandaloneRotationFix", () => {
 
     vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
     expect(envWithScreen.scrollTo).not.toHaveBeenCalled();
-    expect(envWithScreen.tintReplaceCount).toBe(0);
+    expect(envWithScreen.createElement).not.toHaveBeenCalled();
     cleanup1();
 
-    // Case 2: fallback without screen.orientation when innerHeight shrinks below innerWidth.
+    // Case 2: fallback without screen.orientation when keyboard opens, blurs mid-dismissal, and closes.
     const envWithoutScreen = setupFakeEnvironment({
       initialOrientation: "portrait",
       withScreenOrientation: false,
@@ -1142,71 +1074,41 @@ describe("useStandaloneRotationFix", () => {
 
     const input2 = new FakeHTMLElement({ tagName: "INPUT" });
     envWithoutScreen.setActiveElement(input2);
-    // Width stays 393 while keyboard shrinks height to 320 (< 393).
     envWithoutScreen.setDimensions(393, 320, true);
     envWithoutScreen.emitLandscapeMediaChange();
     envWithoutScreen.emitVisualViewportResize();
     envWithoutScreen.emitResize();
 
-    // Keyboard closes; activeElement returns to body and height restores to 852.
+    // Tapping "Done" blurs activeElement before keyboard finishes closing (still wider than tall).
     envWithoutScreen.setActiveElement(envWithoutScreen.body);
+    envWithoutScreen.setDimensions(393, 360, true);
+    envWithoutScreen.emitVisualViewportResize();
+    envWithoutScreen.emitResize();
+
+    // Keyboard finishes closing back to full portrait height.
     envWithoutScreen.setDimensions(393, 852, false);
     envWithoutScreen.emitLandscapeMediaChange();
     envWithoutScreen.emitVisualViewportResize();
     envWithoutScreen.emitResize();
 
     vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
+    envWithoutScreen.flushFrame();
+    envWithoutScreen.flushFrame();
+
     expect(envWithoutScreen.scrollTo).not.toHaveBeenCalled();
-    expect(envWithoutScreen.tintReplaceCount).toBe(0);
-    cleanup2();
-  });
-
-  it("does not trigger on blurred keyboard dismissal without screen.orientation", () => {
-    const env = setupFakeEnvironment({
-      initialOrientation: "portrait",
-      withScreenOrientation: false,
-    });
-    const cleanup = installStandaloneRotationFix();
-
-    const input = new FakeHTMLElement({ tagName: "INPUT" });
-    env.setActiveElement(input);
-    env.setDimensions(393, 320, true);
-    env.emitLandscapeMediaChange();
-    env.emitVisualViewportResize();
-    env.emitResize();
-
-    // Tapping "Done" or outside the input blurs activeElement before the keyboard
-    // finishes animating closed, producing an intermediate wider-than-tall resize.
-    env.setActiveElement(env.body);
-    env.setDimensions(393, 360, true);
-    env.emitVisualViewportResize();
-    env.emitResize();
-
-    // Keyboard finishes closing back to full portrait height.
-    env.setDimensions(393, 852, false);
-    env.emitLandscapeMediaChange();
-    env.emitVisualViewportResize();
-    env.emitResize();
-
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    env.flushFrame();
-    env.flushFrame();
-
-    expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
-    expect(env.body.style.minHeight).toBe("");
+    expect(envWithoutScreen.createElement).not.toHaveBeenCalled();
+    expect(envWithoutScreen.body.style.minHeight).toBe("");
 
     // A genuine landscape -> portrait rotation afterward (innerWidth changes) still recovers immediately.
-    env.rotateTo("landscape", ["media", "resize", "visualViewport"]);
-    env.rotateTo("portrait", ["media", "resize", "visualViewport"]);
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(env.scrollTo).toHaveBeenCalledWith(0, 1);
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.scrollTo).toHaveBeenLastCalledWith(0, 0);
-
-    cleanup();
+    envWithoutScreen.rotateTo("landscape", ["media", "resize", "visualViewport"]);
+    envWithoutScreen.rotateTo("portrait", ["media", "resize", "visualViewport"]);
+    expect(envWithoutScreen.scrollTo).toHaveBeenCalledTimes(1);
+    expect(envWithoutScreen.scrollTo).toHaveBeenCalledWith(0, 1);
+    envWithoutScreen.flushFrame();
+    envWithoutScreen.flushFrame();
+    expect(envWithoutScreen.scrollTo).toHaveBeenCalledTimes(2);
+    expect(envWithoutScreen.scrollTo).toHaveBeenLastCalledWith(0, 0);
+    cleanup2();
   });
 
   it.each([
@@ -1218,248 +1120,194 @@ describe("useStandaloneRotationFix", () => {
       'contentEditable="true"',
       () => new FakeHTMLElement({ tagName: "DIV", contentEditable: "true" }),
     ],
-  ])("skips recovery nudge when an editable element (%s) is focused", (_label, createElement) => {
-    const env = setupFakeEnvironment({ initialOrientation: "landscape" });
-    const cleanup = installStandaloneRotationFix();
+    [
+      'contentEditable="plaintext-only"',
+      () => new FakeHTMLElement({ tagName: "DIV", contentEditable: "plaintext-only" }),
+    ],
+  ])(
+    "skips recovery nudge and disarms pendingTransition when an editable element (%s) is focused",
+    (_label, createElement) => {
+      // Subcase 1: portrait dimensions already present at rotation -> skips nudge, no pending transition.
+      const env = setupFakeEnvironment({ initialOrientation: "landscape" });
+      const cleanup = installStandaloneRotationFix();
 
-    env.setActiveElement(createElement());
-    env.rotateTo("portrait");
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    env.flushFrame();
+      env.setActiveElement(createElement());
+      env.rotateTo("portrait");
+      expect(vi.getTimerCount()).toBe(0);
+      expect(env.scrollTo).not.toHaveBeenCalled();
+      expect(env.createElement).not.toHaveBeenCalled();
 
-    expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
-    expect(env.body.style.minHeight).toBe("");
-    cleanup();
-  });
+      // Blurring / dismissing the keyboard afterward must NOT trigger a stale nudge.
+      env.setActiveElement(env.body);
+      env.setDimensions(393, 852, false);
+      env.emitVisualViewportResize();
+      env.emitResize();
+      vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
+      env.flushFrame();
+      expect(env.scrollTo).not.toHaveBeenCalled();
+      expect(env.createElement).not.toHaveBeenCalled();
+      cleanup();
 
-  it("cleans up listeners, pending timers, pending rAFs, flash node, and body.style.minHeight on unmount mid-Pass-1", () => {
+      // Subcase 2: delayed portrait dimensions arrive while editable element is focused -> skips AND disarms pendingTransition.
+      const env2 = setupFakeEnvironment({ initialOrientation: "landscape" });
+      const cleanup2 = installStandaloneRotationFix();
+
+      env2.setActiveElement(createElement());
+      env2.setScreenOrientation("portrait");
+      env2.emitOrientationChange();
+      expect(vi.getTimerCount()).toBe(1);
+
+      vi.advanceTimersByTime(80);
+      env2.setDimensions(393, 852, false);
+      env2.emitResize();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(env2.scrollTo).not.toHaveBeenCalled();
+      expect(env2.createElement).not.toHaveBeenCalled();
+
+      // Blurring / dismissing keyboard later must NOT trigger a stale nudge.
+      env2.setActiveElement(env2.body);
+      env2.setDimensions(393, 840, false);
+      env2.emitVisualViewportResize();
+      env2.emitResize();
+      vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
+      env2.flushFrame();
+      expect(env2.scrollTo).not.toHaveBeenCalled();
+      expect(env2.createElement).not.toHaveBeenCalled();
+      cleanup2();
+    },
+  );
+
+  it("guards safely with zero side effects when document.body is missing and a spacer is needed", () => {
     const env = setupFakeEnvironment({
       initialOrientation: "landscape",
-      initialMinHeight: "200px",
+      withBody: false,
+      extraScrollHeight: 0,
     });
     const cleanup = installStandaloneRotationFix();
 
-    // Trigger Pass 1 immediately so minHeight is temporarily bumped and rAFs are in flight.
     env.rotateTo("portrait");
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(env.body.children).toHaveLength(1);
-    expect(env.pendingFrameCount).toBe(2);
-
-    // Unmount mid-Pass-1 before Frame 1 executes.
+    expect(env.scrollTo).not.toHaveBeenCalled();
+    expect(env.createElement).not.toHaveBeenCalled();
+    expect(env.pendingFrameCount).toBe(0);
     cleanup();
+  });
 
+  it("falls back synchronously to (0, 1) -> (0, 0) and removes spacer immediately when requestAnimationFrame is unavailable", () => {
+    const env = setupFakeEnvironment({ initialOrientation: "landscape" });
+    vi.stubGlobal("requestAnimationFrame", undefined);
+    const cleanup = installStandaloneRotationFix();
+
+    env.rotateTo("portrait");
+    expect(env.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env.scrollToHistory).toEqual([
+      {
+        x: 0,
+        y: 1,
+        minHeightAtCall: "",
+        spacerAttachedAtCall: true,
+        scrollHeightReadsAtCall: 2,
+      },
+      {
+        x: 0,
+        y: 0,
+        minHeightAtCall: "",
+        spacerAttachedAtCall: true,
+        scrollHeightReadsAtCall: 2,
+      },
+    ]);
+    expect(window.scrollY).toBe(0);
+    expect(env.createdElements).toHaveLength(1);
+    expect(env.createdElements[0].removed).toBe(true);
+    expect(env.body.children).toHaveLength(0);
+    expect(env.pendingFrameCount).toBe(0);
+
+    cleanup();
+    expect(env.scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets scrollTo(0, 0) and removes activeSpacer immediately with zero leaks if requestAnimationFrame throws on Frame 1", () => {
+    const env = setupFakeEnvironment({ initialOrientation: "landscape" });
+    env.requestFrame.mockImplementationOnce(() => {
+      throw new Error("rAF frame 1 failed");
+    });
+    const cleanup = installStandaloneRotationFix();
+
+    expect(() => env.rotateTo("portrait")).not.toThrow();
+    expect(env.scrollTo).toHaveBeenCalledTimes(2);
+    expect(env.scrollToHistory).toEqual([
+      {
+        x: 0,
+        y: 1,
+        minHeightAtCall: "",
+        spacerAttachedAtCall: true,
+        scrollHeightReadsAtCall: 2,
+      },
+      {
+        x: 0,
+        y: 0,
+        minHeightAtCall: "",
+        spacerAttachedAtCall: true,
+        scrollHeightReadsAtCall: 2,
+      },
+    ]);
+    expect(window.scrollY).toBe(0);
+    expect(env.createdElements).toHaveLength(1);
+    expect(env.createdElements[0].removed).toBe(true);
+    expect(env.body.children).toHaveLength(0);
+    expect(env.pendingFrameCount).toBe(0);
+
+    cleanup();
+    expect(env.scrollTo).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets scrollTo(0, 0) and removes activeSpacer immediately with zero leaks if requestAnimationFrame throws on Frame 2", () => {
+    const env = setupFakeEnvironment({ initialOrientation: "landscape" });
+    const cleanup = installStandaloneRotationFix();
+
+    env.rotateTo("portrait");
+    expect(env.scrollTo).toHaveBeenCalledTimes(1);
+    expect(window.scrollY).toBe(1);
+    expect(env.body.children).toHaveLength(1);
+    expect(env.pendingFrameCount).toBe(1);
+    const spacer = env.body.children[0];
+
+    env.requestFrame.mockImplementationOnce(() => {
+      throw new Error("rAF frame 2 failed");
+    });
+    expect(() => env.flushFrame()).not.toThrow();
     expect(env.scrollTo).toHaveBeenCalledTimes(2);
     expect(env.scrollToHistory[1]).toEqual({
       x: 0,
       y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
+      minHeightAtCall: "",
+      spacerAttachedAtCall: true,
+      scrollHeightReadsAtCall: 2,
     });
     expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("200px");
+    expect(spacer.removed).toBe(true);
     expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-    expect(env.cancelFrame).toHaveBeenCalledTimes(2);
-    expect(env.removeWindowListener).toHaveBeenCalledWith("orientationchange", expect.any(Function));
-    expect(env.removeWindowListener).toHaveBeenCalledWith("resize", expect.any(Function));
-    expect(env.fakeScreenOrientation.removeEventListener).toHaveBeenCalledWith(
-      "change",
-      expect.any(Function),
-    );
-    expect(env.landscapeMedia.removeEventListener).toHaveBeenCalledWith(
-      "change",
-      expect.any(Function),
-    );
-    expect(env.fakeVisualViewport.removeEventListener).toHaveBeenCalledWith(
-      "resize",
-      expect.any(Function),
-    );
-
-    // Flushing frames, advancing timers past Pass 2, and further rotations must do nothing.
-    env.flushFrame();
-    env.flushFrame();
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    env.rotateTo("landscape");
-    env.rotateTo("portrait");
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-  });
-
-  it("resets scrollY to 0, restores minHeight, and cancels queued Pass 2 when unmounted between Frame 1 and Frame 2", () => {
-    const env = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      initialMinHeight: "320px",
-    });
-    const cleanup = installStandaloneRotationFix();
-
-    env.rotateTo("portrait");
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-
-    // Advance past Frame 1 so both nudgeRaf2 and tint raf2 are pending.
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-    expect(window.scrollY).toBe(1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(env.body.children).toHaveLength(1);
-    expect(env.pendingFrameCount).toBe(2);
-
-    // Fire safety timer while Pass 1 is between Frame 1 and Frame 2 so Pass 2 is queued.
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    expect(env.scrollTo).toHaveBeenCalledTimes(1);
-
-    // Cancel between Frame 1 and Frame 2.
-    cleanup();
-
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.scrollToHistory[1]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("320px");
-    expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-    expect(env.cancelFrame).toHaveBeenCalledTimes(2);
-
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-  });
-
-  it("cleans up cleanly when unmounted mid-Pass-2", () => {
-    const env = setupFakeEnvironment({
-      initialOrientation: "landscape",
-      initialMinHeight: "280px",
-    });
-    const cleanup = installStandaloneRotationFix();
-
-    // Complete Pass 1.
-    env.rotateTo("portrait");
-    env.flushFrame();
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(2);
-    expect(env.body.style.minHeight).toBe("280px");
-
-    // Start Pass 2 at 350ms and advance to Frame 1.
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    expect(env.scrollTo).toHaveBeenCalledTimes(3);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    env.flushFrame();
-    expect(window.scrollY).toBe(1);
-    expect(env.pendingFrameCount).toBe(2);
-
-    // Unmount mid-Pass-2.
-    cleanup();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-    expect(env.scrollToHistory[3]).toEqual({
-      x: 0,
-      y: 0,
-      minHeightAtCall: "calc(100% + 1px)",
-    });
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("280px");
-    expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-
-    env.flushFrame();
-    expect(env.scrollTo).toHaveBeenCalledTimes(4);
-  });
-
-  it("handles rapid portrait <-> landscape <-> portrait cycling without corrupting saved minHeight", () => {
-    const env = setupFakeEnvironment({
-      initialOrientation: "portrait",
-      initialMinHeight: "360px",
-    });
-    const cleanup = installStandaloneRotationFix();
-
-    // Cycle 1: portrait -> landscape -> portrait (Pass 1 starts immediately and reaches Frame 1).
-    env.rotateTo("landscape");
-    env.rotateTo("portrait");
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(window.scrollY).toBe(1);
-    env.flushFrame();
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(window.scrollY).toBe(1);
-
-    // Rotate back to landscape mid-Pass-1: must cancel safety timer, reset scrollY, and restore "360px".
-    env.rotateTo("landscape");
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("360px");
-    expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-
-    // Advancing timers while in landscape must NOT fire cancelled Pass 2.
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS * 2);
-    expect(env.body.style.minHeight).toBe("360px");
-    const scrollCallsBeforeSecondPortrait = env.scrollTo.mock.calls.length;
-
-    // Cycle 2: landscape -> portrait must still capture and restore "360px", not "calc(100% + 1px)".
-    env.rotateTo("portrait");
-    expect(env.scrollTo).toHaveBeenCalledTimes(scrollCallsBeforeSecondPortrait + 1);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(window.scrollY).toBe(1);
-
-    env.flushFrame();
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    expect(window.scrollY).toBe(1);
-
-    env.flushFrame();
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("360px");
-    expect(env.body.children).toHaveLength(0);
-    expect(env.pendingFrameCount).toBe(0);
-
-    // Pass 2 for Cycle 2 also completes cleanly and restores "360px".
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS);
-    expect(env.body.style.minHeight).toBe("calc(100% + 1px)");
-    env.flushFrame();
-    env.flushFrame();
-    expect(window.scrollY).toBe(0);
-    expect(env.body.style.minHeight).toBe("360px");
     expect(env.pendingFrameCount).toBe(0);
 
     cleanup();
+    expect(env.scrollTo).toHaveBeenCalledTimes(2);
   });
 
-  it("cancels pending safety and slow-rotation expiry timers when unmounted before portrait dimensions arrive", () => {
-    // Subcase 1: unmount while safetyTimer is still pending (before 350ms).
+  it("removes activeSpacer and skips scheduling frames if window.scrollTo(0, 1) throws", () => {
     const env = setupFakeEnvironment({ initialOrientation: "landscape" });
+    env.scrollTo.mockImplementationOnce(() => {
+      throw new Error("scrollTo failed");
+    });
     const cleanup = installStandaloneRotationFix();
 
-    env.setScreenOrientation("portrait");
-    env.emitOrientationChange();
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS - 50);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(() => env.rotateTo("portrait")).not.toThrow();
+    expect(env.scrollTo).toHaveBeenCalledTimes(1);
+    expect(env.scrollTo).toHaveBeenCalledWith(0, 1);
+    expect(env.createdElements).toHaveLength(1);
+    expect(env.createdElements[0].removed).toBe(true);
+    expect(env.body.children).toHaveLength(0);
+    expect(env.pendingFrameCount).toBe(0);
+
     cleanup();
-    expect(vi.getTimerCount()).toBe(0);
-
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    env.setDimensions(393, 852, false);
-    env.emitResize();
-    expect(env.scrollTo).not.toHaveBeenCalled();
-    expect(env.tintReplaceCount).toBe(0);
-    expect(env.body.style.minHeight).toBe("");
-
-    // Subcase 2: unmount after safetyTimer fires (400ms) while slow-rotation expiryTimer is armed.
-    const env2 = setupFakeEnvironment({ initialOrientation: "landscape" });
-    const cleanup2 = installStandaloneRotationFix();
-
-    env2.setScreenOrientation("portrait");
-    env2.emitOrientationChange();
-    vi.advanceTimersByTime(POST_ANIMATION_SAFETY_DELAY_MS + 50);
-    expect(vi.getTimerCount()).toBe(1);
-    cleanup2();
-    expect(vi.getTimerCount()).toBe(0);
-
-    vi.advanceTimersByTime(MAX_TRANSITION_WINDOW_MS);
-    env2.setDimensions(393, 852, false);
-    env2.emitResize();
-    expect(env2.scrollTo).not.toHaveBeenCalled();
-    expect(env2.tintReplaceCount).toBe(0);
-    expect(env2.body.style.minHeight).toBe("");
+    expect(env.scrollTo).toHaveBeenCalledTimes(1);
   });
 });
