@@ -1,9 +1,10 @@
-import { Check, ChevronsUpDown, Power, Settings } from "lucide-react";
+import { Check, ChevronsUpDown, Settings } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { serverDisplayName, type ServersState } from "@/api/config";
 import { formatDateTime, formatUptime } from "@/api/format";
-import { navigate, runWithNavigationGuard, useApi, useNow } from "@/app/context";
-import { useUnaryOnce } from "@/app/hooks";
+import { navigate, runWithNavigationGuard, useApi } from "@/app/context";
+import { useTick } from "@/app/hooks";
 import { useI18n } from "@/app/i18n";
 import {
   DropdownMenu,
@@ -13,6 +14,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+
+const MENU_COLLISION_PADDING = { top: 12, bottom: 12, left: 8, right: 8 } as const;
 
 export interface ServerSwitcherProps {
   serversState: ServersState;
@@ -24,38 +27,84 @@ export interface ServerSwitcherProps {
   onAction?: () => void;
 }
 
-function ServerUptime() {
-  const api = useApi();
-  const { t, language } = useI18n();
-  const now = useNow();
-  const startedAt = useUnaryOnce(() => api.getStartedAt());
-
-  if (startedAt === null) {
-    return null;
-  }
-
-  return (
-    <span
-      className="tabular-mono inline-flex items-center gap-1 text-[11px] text-muted-foreground"
-      dir="ltr"
-      title={`${t("Uptime")} — ${formatDateTime(startedAt, language)}`}
-    >
-      <Power className="size-2.5 shrink-0" aria-hidden="true" />
-      <span>{formatUptime(startedAt, now)}</span>
-    </span>
-  );
-}
-
-function StatusDot({ connected, className }: { connected: boolean; className?: string }) {
+function StatusDot({ connected }: { connected: boolean }) {
   return (
     <span
       aria-hidden="true"
       className={cn(
-        "size-2 shrink-0 rounded-full transition-colors",
+        "size-1.5 shrink-0 rounded-full transition-colors",
         connected ? "bg-status-good" : "bg-muted-foreground/40",
-        className,
       )}
     />
+  );
+}
+
+function ServerConnectionStatus({ connected }: { connected: boolean }) {
+  const { t } = useI18n();
+  return (
+    <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+      <StatusDot connected={connected} />
+      <span className="truncate">{connected ? t("Connected") : t("Reconnecting...")}</span>
+    </span>
+  );
+}
+
+type UptimeState =
+  | { status: "pending" }
+  | { status: "ready"; startedAt: number }
+  | { status: "unavailable" };
+
+function ServerUptime() {
+  const api = useApi();
+  const { t, language } = useI18n();
+  const [state, setState] = useState<UptimeState>({ status: "pending" });
+  const now = useTick(1000, state.status === "ready");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api.getStartedAt(controller.signal).then(
+      (startedAt) => {
+        if (!controller.signal.aborted) {
+          setState(
+            Number.isFinite(startedAt) && startedAt > 0
+              ? { status: "ready", startedAt }
+              : { status: "unavailable" },
+          );
+        }
+      },
+      () => {
+        if (!controller.signal.aborted) {
+          setState({ status: "unavailable" });
+        }
+      },
+    );
+    return () => {
+      controller.abort();
+    };
+  }, [api]);
+
+  if (state.status === "pending") {
+    return (
+      <span className="inline-flex h-4 items-center">
+        <StatusDot connected />
+      </span>
+    );
+  }
+
+  if (state.status === "unavailable") {
+    return <ServerConnectionStatus connected />;
+  }
+
+  return (
+    <span
+      className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground"
+      title={`${t("Uptime")} — ${formatDateTime(state.startedAt, language)}`}
+    >
+      <StatusDot connected />
+      <span className="tabular-mono truncate" dir="ltr">
+        {formatUptime(state.startedAt, now)}
+      </span>
+    </span>
   );
 }
 
@@ -85,20 +134,29 @@ export function ServerSwitcher({
           render={
             <button
               type="button"
-              className="flex w-full items-center gap-2.5 rounded-2xl px-2.5 py-2 text-start transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-popup-open:bg-sidebar-accent"
+              className="flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-start transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-popup-open:bg-sidebar-accent"
             />
           }
         >
-          <StatusDot connected={connected} />
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="truncate text-sm font-semibold text-sidebar-foreground">
               {activeName}
             </span>
-            {started ? <ServerUptime /> : null}
+            {connected && started ? (
+              <ServerUptime key={active.id} />
+            ) : (
+              <ServerConnectionStatus connected={connected} />
+            )}
           </div>
           <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent side="top" align="start" sideOffset={8} className="min-w-52">
+        <DropdownMenuContent
+          side="top"
+          align="start"
+          sideOffset={8}
+          collisionPadding={MENU_COLLISION_PADDING}
+          className="w-(--anchor-width) min-w-0"
+        >
           {servers.map((server) => {
             const isActive = server.id === activeId;
             return (
@@ -130,7 +188,7 @@ export function ServerSwitcher({
             }}
           >
             <Settings className="size-4 text-muted-foreground" />
-            <span>{t("Manage servers...")}</span>
+            <span className="min-w-0 flex-1 truncate">{t("Manage servers...")}</span>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
