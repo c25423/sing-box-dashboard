@@ -646,14 +646,14 @@ export function ConnectionsView() {
           <Tabs
             value={stateFilter}
             onValueChange={handleStateFilterChange}
-            className={isPortraitMobile ? "w-full" : "shrink-0"}
+            className="min-w-0 flex-auto overflow-x-auto no-scrollbar rounded-full"
           >
-            <TabsList className={cn(isPortraitMobile && "w-full")}>
+            <TabsList aria-label={t("Status")} className="min-w-full">
               {STATE_OPTIONS.map((option) => (
                 <TabsTrigger
                   key={option.value}
                   value={option.value}
-                  className={cn(isPortraitMobile ? "flex-1 px-2.5" : "flex-none px-3")}
+                  className={isPortraitMobile ? "flex-1 px-2.5" : "flex-auto"}
                 >
                   <span>{t(option.label)}</span>
                 </TabsTrigger>

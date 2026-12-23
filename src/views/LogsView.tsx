@@ -722,12 +722,9 @@ export function LogsView() {
     <Tabs
       value={selectedLevelValue}
       onValueChange={handleLevelChange}
-      className={cn(
-        "max-w-full overflow-x-auto no-scrollbar rounded-full",
-        isPortraitMobile ? "w-full" : "shrink-0",
-      )}
+      className="min-w-0 flex-auto overflow-x-auto no-scrollbar rounded-full"
     >
-      <TabsList aria-label={t("Log Level")} className={cn(isPortraitMobile && "min-w-full")}>
+      <TabsList aria-label={t("Log Level")} className="min-w-full">
         {levelOptions.map((option) => {
           const included = !awaitingDefaultLevel && option.value <= effectiveLevel;
           return (
@@ -735,7 +732,7 @@ export function LogsView() {
               key={option.value}
               value={String(option.value)}
               className={cn(
-                isPortraitMobile ? "flex-1 gap-1 px-2" : "flex-none gap-1.5 px-2.5",
+                isPortraitMobile ? "flex-1 gap-1 px-2" : "flex-auto gap-1.5 px-2.5",
                 included
                   ? "text-foreground/90 dark:text-foreground/90"
                   : "text-foreground/45 dark:text-muted-foreground/65",

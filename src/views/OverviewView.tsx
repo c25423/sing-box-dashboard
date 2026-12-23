@@ -422,7 +422,7 @@ function ClashModeSelector({
 
       {fits ? (
         <Tabs value={value} onValueChange={onChange}>
-          <TabsList className="w-full sm:w-fit">
+          <TabsList aria-label={label} className="w-full sm:w-fit">
             {modes.map((mode) => (
               <TabsTrigger key={mode} value={mode} className="min-w-20">
                 {mode}
