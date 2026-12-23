@@ -108,24 +108,6 @@
     color-scheme: dark;
   }
 
-  html[data-accent="blue"] { --primary: #007aff; --primary-fg: #fff; --ring: #007aff; }
-  html[data-accent="purple"] { --primary: #9333ea; --primary-fg: #fff; --ring: #9333ea; }
-  html[data-accent="pink"] { --primary: #e11d74; --primary-fg: #fff; --ring: #e11d74; }
-  html[data-accent="red"] { --primary: #dc2626; --primary-fg: #fff; --ring: #dc2626; }
-  html[data-accent="orange"] { --primary: #ea580c; --primary-fg: #fff; --ring: #ea580c; }
-  html[data-accent="yellow"] { --primary: #eab308; --primary-fg: #111; --ring: #eab308; }
-  html[data-accent="green"] { --primary: #16a34a; --primary-fg: #fff; --ring: #16a34a; }
-  html[data-accent="graphite"] { --primary: #6b7280; --primary-fg: #fff; --ring: #6b7280; }
-
-  html.is-dark[data-accent="blue"] { --primary: #3b82f6; --primary-fg: #fff; --ring: #3b82f6; }
-  html.is-dark[data-accent="purple"] { --primary: #a855f7; --primary-fg: #fff; --ring: #a855f7; }
-  html.is-dark[data-accent="pink"] { --primary: #f43f8e; --primary-fg: #fff; --ring: #f43f8e; }
-  html.is-dark[data-accent="red"] { --primary: #ef4444; --primary-fg: #fff; --ring: #ef4444; }
-  html.is-dark[data-accent="orange"] { --primary: #f97316; --primary-fg: #111; --ring: #f97316; }
-  html.is-dark[data-accent="yellow"] { --primary: #facc15; --primary-fg: #111; --ring: #facc15; }
-  html.is-dark[data-accent="green"] { --primary: #22c55e; --primary-fg: #111; --ring: #22c55e; }
-  html.is-dark[data-accent="graphite"] { --primary: #9ca3af; --primary-fg: #111; --ring: #9ca3af; }
-
   html, body {
     background: var(--bg);
     color: var(--fg);
@@ -159,9 +141,6 @@
   }
   .bar-title { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; white-space: nowrap; }
   .bar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; flex-wrap: wrap; }
-  .swatches { display: flex; align-items: center; gap: 5px; }
-  .swatch { width: 16px; height: 16px; border-radius: 999px; border: 1px solid rgb(128 128 128 / 28%); cursor: pointer; padding: 0; }
-  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--fg); }
 
   .mode-tabs { display: inline-flex; height: 28px; padding: 3px; border-radius: 999px; background: var(--muted); gap: 2px; }
   .mode-tab {
@@ -514,17 +493,6 @@
       <span class="chip-meta">1:1 Reference</span>
     </div>
     <div class="bar-right">
-      <div class="swatches" role="group" aria-label="Accent preset">
-        <button class="swatch" data-set-accent="default" aria-pressed="true" title="Monochrome" style="background:linear-gradient(135deg,#171717 50%,#ededed 50%)"></button>
-        <button class="swatch" data-set-accent="blue" aria-pressed="false" title="Blue" style="background:#3b82f6"></button>
-        <button class="swatch" data-set-accent="purple" aria-pressed="false" title="Purple" style="background:#a855f7"></button>
-        <button class="swatch" data-set-accent="pink" aria-pressed="false" title="Pink" style="background:#ec4899"></button>
-        <button class="swatch" data-set-accent="red" aria-pressed="false" title="Red" style="background:#ef4444"></button>
-        <button class="swatch" data-set-accent="orange" aria-pressed="false" title="Orange" style="background:#f97316"></button>
-        <button class="swatch" data-set-accent="yellow" aria-pressed="false" title="Yellow" style="background:#eab308"></button>
-        <button class="swatch" data-set-accent="green" aria-pressed="false" title="Green" style="background:#22c55e"></button>
-        <button class="swatch" data-set-accent="graphite" aria-pressed="false" title="Graphite" style="background:#6b7280"></button>
-      </div>
       <div class="mode-tabs" role="tablist">
         <button class="mode-tab" role="tab" data-set-mode="auto" aria-selected="true">Auto</button>
         <button class="mode-tab" role="tab" data-set-mode="light" aria-selected="false">Light</button>
@@ -1402,7 +1370,6 @@
 <script>
   const htmlEl = document.documentElement;
   htmlEl.setAttribute("data-mode", "auto");
-  htmlEl.setAttribute("data-accent", "default");
   const mq = window.matchMedia("(prefers-color-scheme: dark)");
   function syncDark() {
     const m = htmlEl.getAttribute("data-mode");
@@ -1415,12 +1382,6 @@
       htmlEl.setAttribute("data-mode", b.getAttribute("data-set-mode"));
       document.querySelectorAll("[data-set-mode]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
       syncDark();
-    })
-  );
-  document.querySelectorAll("[data-set-accent]").forEach((b) =>
-    b.addEventListener("click", () => {
-      htmlEl.setAttribute("data-accent", b.getAttribute("data-set-accent"));
-      document.querySelectorAll("[data-set-accent]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     })
   );
   ["#seg-1", "#seg-2"].forEach((sel) => {

@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import type { DaemonApi } from "../api/daemon";
 import { useViewport } from "../hooks/useViewport";
 import { refreshStatusBarTint } from "../lib/dom";
-import { loadStoredString, removeStoredValue, saveStoredString } from "../lib/storage";
+import { loadStoredString, saveStoredString } from "../lib/storage";
 import { useLatestRef } from "./useLatest";
 
 export const ApiContext = createContext<DaemonApi | null>(null);
@@ -395,79 +395,6 @@ export function applyTheme(preference: ThemePreference) {
   // color changes on a registered element go unnoticed, and removals are
   // dropped too (WebKit bug 300965).
   refreshStatusBarTint();
-}
-
-export const ACCENT_PRESETS = [
-  "default",
-  "blue",
-  "purple",
-  "pink",
-  "red",
-  "orange",
-  "yellow",
-  "green",
-  "graphite",
-] as const;
-
-export type AccentPreset = (typeof ACCENT_PRESETS)[number];
-
-export type AccentPreference = AccentPreset | (string & {});
-
-export function isAccentPreset(value: string): value is AccentPreset {
-  return (ACCENT_PRESETS as readonly string[]).includes(value);
-}
-
-export function normalizeAccentColor(value: string): string | null {
-  const hex = value.trim().replace(/^#/, "").toLowerCase();
-  if (/^[0-9a-f]{3}$/.test(hex)) {
-    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`;
-  }
-  if (/^[0-9a-f]{6}$/.test(hex)) {
-    return `#${hex}`;
-  }
-  return null;
-}
-
-const ACCENT_KEY = "accent";
-
-export function loadAccentPreference(): AccentPreference {
-  const value = loadStoredString(ACCENT_KEY);
-  if (!value) {
-    return "default";
-  }
-  if (isAccentPreset(value)) {
-    return value;
-  }
-  return normalizeAccentColor(value) ?? "default";
-}
-
-export function saveAccentPreference(preference: AccentPreference) {
-  if (preference === "default") {
-    removeStoredValue(ACCENT_KEY);
-  } else {
-    saveStoredString(ACCENT_KEY, preference);
-  }
-}
-
-export function applyAccent(preference: AccentPreference) {
-  const root = document.documentElement;
-  if (isAccentPreset(preference)) {
-    root.dataset.accent = preference;
-    root.style.removeProperty("--accent-custom");
-    root.style.removeProperty("--accent-custom-foreground");
-  } else {
-    root.dataset.accent = "custom";
-    root.style.setProperty("--accent-custom", preference);
-    const channel = (index: number) => {
-      const value = parseInt(preference.slice(1 + index * 2, 3 + index * 2), 16) / 255;
-      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-    };
-    const luminance = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-    root.style.setProperty(
-      "--accent-custom-foreground",
-      luminance > 0.45 ? "#111111" : "#ffffff",
-    );
-  }
 }
 
 export function watchSystemTheme(getPreference: () => ThemePreference): () => void {

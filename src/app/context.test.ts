@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   locationHashSnapshot,
   navigate,
-  normalizeAccentColor,
   registerNavigationGuard,
   runWithNavigationGuard,
   subscribeLocationHash,
@@ -147,27 +146,6 @@ function createFakeBrowser(initialHash = "#/overview", options?: { asyncGo?: boo
     },
   };
 }
-
-describe("normalizeAccentColor", () => {
-  it("expands 3-digit hex colors, accepts optional leading #, and lowercases 6-digit hex colors", () => {
-    expect(normalizeAccentColor("#abc")).toBe("#aabbcc");
-    expect(normalizeAccentColor("abc")).toBe("#aabbcc");
-    expect(normalizeAccentColor(" #Ff0 ")).toBe("#ffff00");
-    expect(normalizeAccentColor("#0A84FF")).toBe("#0a84ff");
-    expect(normalizeAccentColor("123456")).toBe("#123456");
-    expect(normalizeAccentColor("#123456")).toBe("#123456");
-  });
-
-  it("returns null for invalid accent color values", () => {
-    expect(normalizeAccentColor("")).toBeNull();
-    expect(normalizeAccentColor("blue")).toBeNull();
-    expect(normalizeAccentColor("##123456")).toBeNull();
-    expect(normalizeAccentColor("#12")).toBeNull();
-    expect(normalizeAccentColor("#12345")).toBeNull();
-    expect(normalizeAccentColor("#1234567")).toBeNull();
-    expect(normalizeAccentColor("#gggggg")).toBeNull();
-  });
-});
 
 describe("navigation and guards", () => {
   const cleanups: (() => void)[] = [];

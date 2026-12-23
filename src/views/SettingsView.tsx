@@ -8,7 +8,6 @@ import {
   FileText,
   Globe,
   Loader2,
-  Palette,
   Pencil,
   Plus,
   Search,
@@ -28,21 +27,13 @@ import {
   type Server,
   type ServersState,
 } from "@/api/config";
-import {
-  ACCENT_PRESETS,
-  isAccentPreset,
-  navigate,
-  normalizeAccentColor,
-  type AccentPreference,
-  type AccentPreset,
-  type ThemePreference,
-} from "@/app/context";
+import { navigate, type ThemePreference } from "@/app/context";
 import {
   loadDisableDeprecatedWarnings,
   saveDisableDeprecatedWarnings,
 } from "@/app/deprecatedWarnings";
 import { useTerminalConfig } from "@/app/hooks";
-import { LanguageSelect, useI18n, type MessageKey } from "@/app/i18n";
+import { LanguageSelect, useI18n } from "@/app/i18n";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { EmptyState } from "@/components/shared/EmptyState";
 import {
@@ -74,17 +65,14 @@ import {
 } from "@/components/ui/dialog";
 import {
   Drawer,
-  DrawerClose,
   DrawerContent,
   DrawerDescription,
   DrawerFooter,
   DrawerHeader,
   DrawerTitle,
-  DrawerTrigger,
 } from "@/components/ui/drawer";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -92,7 +80,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { useViewport } from "@/hooks/useViewport";
 import {
@@ -111,18 +98,6 @@ import {
 import { cn } from "@/lib/utils";
 
 export { LanguageSelect, SecretInput };
-
-const ACCENT_META: Record<AccentPreset, { label: MessageKey; color?: string }> = {
-  default: { label: "Monochrome" },
-  blue: { label: "Blue", color: "#007aff" },
-  purple: { label: "Purple", color: "#9333ea" },
-  pink: { label: "Pink", color: "#e11d74" },
-  red: { label: "Red", color: "#dc2626" },
-  orange: { label: "Orange", color: "#ea580c" },
-  yellow: { label: "Yellow", color: "#eab308" },
-  green: { label: "Green", color: "#16a34a" },
-  graphite: { label: "Graphite", color: "#6b7280" },
-};
 
 export function AppearanceSelect({
   value,
@@ -154,173 +129,6 @@ export function AppearanceSelect({
         <SelectItem value="dark">{t("Dark")}</SelectItem>
       </SelectContent>
     </Select>
-  );
-}
-
-export function AccentPicker({
-  value,
-  onChange,
-  className,
-}: {
-  value: AccentPreference;
-  onChange: (value: AccentPreference) => void;
-  className?: string;
-}) {
-  const { t } = useI18n();
-  const { isMobile } = useViewport();
-  const [open, setOpen] = useState(false);
-  const customValue = !isAccentPreset(value) ? value : "";
-  const [hexDraft, setHexDraft] = useState(customValue);
-
-  const activeLabel = isAccentPreset(value) ? t(ACCENT_META[value].label) : value;
-  const pickerColor = customValue || "#007aff";
-  const hexInvalid = hexDraft.trim() !== "" && normalizeAccentColor(hexDraft) === null;
-
-  const triggerButton = (
-    <Button
-      type="button"
-      variant="ghost"
-      aria-label={t("Theme")}
-      className={cn(
-        "h-9 gap-2 rounded-full border border-transparent bg-input/50 px-3 font-normal hover:bg-input/70 dark:bg-input/80 dark:hover:bg-input",
-        className,
-      )}
-    >
-      <span
-        aria-hidden="true"
-        className="size-3.5 shrink-0 rounded-full ring-1 ring-foreground/15"
-        style={{ backgroundColor: "var(--accent-swatch)" }}
-      />
-      <span className="truncate">{activeLabel}</span>
-    </Button>
-  );
-
-  const pickerBody = (
-    <>
-      <div className="grid grid-cols-3 gap-1.5">
-        {ACCENT_PRESETS.map((preset) => {
-          const meta = ACCENT_META[preset];
-          const selected = value === preset;
-          return (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => {
-                onChange(preset);
-                setOpen(false);
-              }}
-              className={cn(
-                "flex items-center gap-1.5 rounded-2xl px-2.5 py-2 text-start text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                selected
-                  ? "bg-accent font-semibold text-accent-foreground"
-                  : "font-normal text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-              )}
-            >
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "flex size-3.5 shrink-0 items-center justify-center rounded-full ring-1 ring-foreground/15",
-                  preset === "default" && "bg-foreground text-background",
-                )}
-                style={meta.color ? { backgroundColor: meta.color } : undefined}
-              >
-                {selected ? (
-                  <Check
-                    className={cn(
-                      "size-2.5 stroke-[3]",
-                      preset === "default"
-                        ? "text-background"
-                        : preset === "yellow"
-                          ? "text-neutral-950"
-                          : "text-white",
-                    )}
-                  />
-                ) : null}
-              </span>
-              <span className="min-w-0 flex-1 truncate">{t(meta.label)}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      <Separator />
-
-      <div className="space-y-2">
-        <div className="text-xs font-semibold text-muted-foreground">{t("Custom color")}</div>
-        <div className="flex items-center gap-2">
-          <label className="relative flex size-9 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-border transition-[box-shadow,border-color] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/30">
-            <span className="size-full" style={{ backgroundColor: pickerColor }} />
-            <input
-              type="color"
-              aria-label={t("Custom color")}
-              value={pickerColor}
-              onChange={(event) => {
-                const next = event.target.value.toLowerCase();
-                setHexDraft(next);
-                onChange(next);
-              }}
-              className="absolute inset-0 cursor-pointer opacity-0"
-            />
-          </label>
-          <Input
-            dir="ltr"
-            value={hexDraft}
-            placeholder="#007aff"
-            aria-label={t("Custom color")}
-            aria-invalid={hexInvalid || undefined}
-            onChange={(event) => {
-              const raw = event.target.value;
-              setHexDraft(raw);
-              const normalized = normalizeAccentColor(raw);
-              if (normalized !== null) {
-                onChange(normalized);
-              }
-            }}
-            className="tabular-mono"
-          />
-        </div>
-      </div>
-    </>
-  );
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen);
-    if (nextOpen) {
-      setHexDraft(!isAccentPreset(value) ? value : "");
-    }
-  };
-
-  if (isMobile) {
-    return (
-      <Drawer open={open} onOpenChange={handleOpenChange}>
-        <DrawerTrigger render={triggerButton} />
-        <DrawerContent>
-          <DrawerHeader className="border-b border-border/60">
-            <DrawerTitle>{t("Theme")}</DrawerTitle>
-            <DrawerDescription className="sr-only">{t("Theme")}</DrawerDescription>
-          </DrawerHeader>
-          <div className="flex flex-col gap-3 overflow-y-auto px-5 py-4">{pickerBody}</div>
-          <DrawerFooter>
-            <DrawerClose render={<Button type="button" variant="outline" />}>
-              {t("Close")}
-            </DrawerClose>
-          </DrawerFooter>
-        </DrawerContent>
-      </Drawer>
-    );
-  }
-
-  return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger render={triggerButton} />
-      <PopoverContent
-        align="end"
-        collisionPadding={16}
-        className="max-h-(--available-height) w-72 gap-3 overflow-y-auto rounded-3xl p-3.5"
-      >
-        {pickerBody}
-      </PopoverContent>
-    </Popover>
   );
 }
 
@@ -418,8 +226,6 @@ export function SettingsView() {
 export function PreferencesView(props: {
   theme: ThemePreference;
   onThemeChange: (theme: ThemePreference) => void;
-  accent: AccentPreference;
-  onAccentChange: (accent: AccentPreference) => void;
   coreVersion?: string | null;
 }) {
   const { t } = useI18n();
@@ -445,18 +251,6 @@ export function PreferencesView(props: {
             </span>
           </div>
           <AppearanceSelect value={props.theme} onChange={props.onThemeChange} />
-        </div>
-
-        <div className="flex items-center justify-between gap-4 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-              <Palette className="size-4" />
-            </span>
-            <span className="truncate text-sm font-normal text-foreground">
-              {t("Theme")}
-            </span>
-          </div>
-          <AccentPicker value={props.accent} onChange={props.onAccentChange} />
         </div>
 
         <div className="flex items-center justify-between gap-4 px-4 py-3">

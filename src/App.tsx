@@ -13,18 +13,14 @@ import { isTerminalCode, useStream } from "@/api/stream";
 import { CapabilitiesContext, makeCapabilities } from "@/app/capabilities";
 import {
   ApiContext,
-  applyAccent,
   applyTheme,
-  loadAccentPreference,
   loadThemePreference,
   locationHashSnapshot,
   navigate,
-  saveAccentPreference,
   saveThemePreference,
   subscribeLocationHash,
   useApi,
   watchSystemTheme,
-  type AccentPreference,
   type ThemePreference,
 } from "@/app/context";
 import { clearErrors, dismissError, showError, useCurrentError } from "@/app/errorStore";
@@ -89,7 +85,6 @@ export function App() {
 function useAppState() {
   const [serversState, setServersState] = useState<ServersState>(() => loadServersState());
   const [theme, setTheme] = useState<ThemePreference>(() => loadThemePreference());
-  const [accent, setAccent] = useState<AccentPreference>(() => loadAccentPreference());
   const locationHash = useSyncExternalStore(
     subscribeLocationHash,
     locationHashSnapshot,
@@ -102,10 +97,6 @@ function useAppState() {
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
-
-  useEffect(() => {
-    applyAccent(accent);
-  }, [accent]);
 
   useEffect(() => watchSystemTheme(() => themeRef.current), [themeRef]);
   useStandaloneRotationFix();
@@ -120,12 +111,7 @@ function useAppState() {
     setTheme(() => next);
   };
 
-  const updateAccent = (next: AccentPreference) => {
-    saveAccentPreference(next);
-    setAccent(() => next);
-  };
-
-  return { serversState, updateServers, theme, updateTheme, accent, updateAccent, route };
+  return { serversState, updateServers, theme, updateTheme, route };
 }
 
 function WebApp() {
@@ -152,8 +138,6 @@ function WebApp() {
         }}
         theme={state.theme}
         onThemeChange={state.updateTheme}
-        accent={state.accent}
-        onAccentChange={state.updateAccent}
       />
     );
   }
@@ -167,8 +151,6 @@ function WebApp() {
       route={state.route}
       theme={state.theme}
       onThemeChange={state.updateTheme}
-      accent={state.accent}
-      onAccentChange={state.updateAccent}
     />
   );
 }
@@ -213,8 +195,6 @@ interface ShellProps {
   route: Route;
   theme: ThemePreference;
   onThemeChange: (theme: ThemePreference) => void;
-  accent: AccentPreference;
-  onAccentChange: (accent: AccentPreference) => void;
 }
 
 function Shell(props: ShellProps) {
@@ -427,8 +407,6 @@ function ShellContent(props: ShellProps & { onRetry: () => void }) {
           <PreferencesView
             theme={props.theme}
             onThemeChange={props.onThemeChange}
-            accent={props.accent}
-            onAccentChange={props.onAccentChange}
             coreVersion={serverInfo?.version ?? null}
           />
         )}

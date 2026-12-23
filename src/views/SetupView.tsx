@@ -4,7 +4,7 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 import { createServerId, normalizeServerUrl, type Server } from "@/api/config";
 import { DaemonApi } from "@/api/daemon";
 import { useDiagnosedConnectError } from "@/app/connectError";
-import type { AccentPreference, ThemePreference } from "@/app/context";
+import type { ThemePreference } from "@/app/context";
 import { LanguageSelect, useI18n, type Translate } from "@/app/i18n";
 import { Brand } from "@/components/shared/Brand";
 import {
@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { guessApiBaseUrl } from "@/lib/connectivity";
 import { checkServerReachable } from "@/lib/reachability";
-import { AccentPicker, AppearanceSelect, SecretInput } from "./SettingsView";
+import { AppearanceSelect, SecretInput } from "./SettingsView";
 
 const CONNECT_TIMEOUT_MS = 8000;
 const AUTODETECT_TIMEOUT_MS = 8000;
@@ -41,8 +41,6 @@ export function SetupView(props: {
   onCreate: (server: Server) => void;
   theme: ThemePreference;
   onThemeChange: (theme: ThemePreference) => void;
-  accent: AccentPreference;
-  onAccentChange: (accent: AccentPreference) => void;
 }) {
   const { t, language } = useI18n();
   const nameId = useId();
@@ -238,10 +236,6 @@ export function SetupView(props: {
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs font-semibold text-muted-foreground">{t("Appearance")}</span>
             <AppearanceSelect value={props.theme} onChange={props.onThemeChange} />
-          </div>
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs font-semibold text-muted-foreground">{t("Theme")}</span>
-            <AccentPicker value={props.accent} onChange={props.onAccentChange} />
           </div>
           <div className="flex items-center justify-between gap-3">
             <span className="text-xs font-semibold text-muted-foreground">{t("Language")}</span>
