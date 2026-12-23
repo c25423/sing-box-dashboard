@@ -391,7 +391,9 @@ function TerminalContainer(props: {
                   }
                 >
                   <Copy className="size-4" />
-                  <span>{props.initialSession.peerName}</span>
+                  <bdi className="block min-w-0 flex-1 truncate">
+                    {props.initialSession.peerName}
+                  </bdi>
                 </DropdownMenuItem>
               )}
               {rememberedPeers.map((peer) => (
@@ -405,7 +407,10 @@ function TerminalContainer(props: {
                     )
                   }
                 >
-                  {peerDisplayName(peer)}
+                  <Plus className="size-4" />
+                  <bdi className="block min-w-0 flex-1 truncate">
+                    {peerDisplayName(peer)}
+                  </bdi>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -437,7 +442,9 @@ function TerminalContainer(props: {
                   {active && (
                     <DropdownMenuItem onClick={duplicateSession}>
                       <Copy className="size-4" />
-                      <span>{active.options.peerName}</span>
+                      <bdi className="block min-w-0 flex-1 truncate">
+                        {active.options.peerName}
+                      </bdi>
                     </DropdownMenuItem>
                   )}
                   {rememberedPeers.map((peer) => (
@@ -446,7 +453,9 @@ function TerminalContainer(props: {
                       onClick={() => openRememberedPeer(peer.stableID)}
                     >
                       <Plus className="size-4" />
-                      <span>{peerDisplayName(peer)}</span>
+                      <bdi className="block min-w-0 flex-1 truncate">
+                        {peerDisplayName(peer)}
+                      </bdi>
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuGroup>
@@ -460,7 +469,9 @@ function TerminalContainer(props: {
                   <span className="flex size-4 shrink-0 items-center justify-center">
                     {session.id === state.activeID && <Check className="size-3.5 text-primary" />}
                   </span>
-                  <span className="min-w-0 flex-1 truncate">{sessionDisplayTitle(session)}</span>
+                  <bdi className="block min-w-0 flex-1 truncate">
+                    {sessionDisplayTitle(session)}
+                  </bdi>
                 </DropdownMenuItem>
               ))}
               {state.sessions.length > 1 && active && (

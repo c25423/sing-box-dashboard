@@ -363,6 +363,8 @@ function AuthForm({
       {form.fields.map((field, index) => {
         const id = `${idPrefix}-${index}`;
         const value = values[field.submissionKey] ?? "";
+        const hasSelectedOption =
+          field.kind === "select" && field.options.some((option) => option.value === value);
         const setValue = (next: string) =>
           setValues((current) => ({ ...current, [field.submissionKey]: next }));
         return (
@@ -370,25 +372,21 @@ function AuthForm({
             <Label htmlFor={id}>{field.label || field.name}</Label>
             {field.kind === "select" ? (
               <Select
-                value={encodeSelectValue(value)}
+                width="full"
+                value={hasSelectedOption ? encodeSelectValue(value) : null}
                 onValueChange={(next) => setValue(decodeSelectValue(next))}
                 disabled={busy}
               >
-                <SelectTrigger
-                  id={id}
-                  className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
-                  autoFocus={!isMobile && index === firstEmpty}
-                >
+                <SelectTrigger id={id} autoFocus={!isMobile && index === firstEmpty}>
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent className="w-(--anchor-width) max-w-(--anchor-width)">
+                <SelectContent>
                   {field.options.map((option) => (
                     <SelectItem
                       key={encodeSelectValue(option.value)}
                       value={encodeSelectValue(option.value)}
-                      className="min-w-0"
                     >
-                      <span className="block min-w-0 truncate">{option.label}</span>
+                      <bdi className="block truncate">{option.label}</bdi>
                     </SelectItem>
                   ))}
                 </SelectContent>

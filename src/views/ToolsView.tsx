@@ -480,37 +480,43 @@ function OutboundSelectField({
     }
   }, [value, outbounds.data.loaded, outbounds.data.outbounds, onChange]);
 
+  const hasSelectedOutbound =
+    value === "" || outbounds.data.outbounds.some((outbound) => outbound.tag === value);
+
   return (
     <div className="flex flex-col gap-2">
       <Label htmlFor={id}>{t("Outbound")}</Label>
       <Select
-        value={encodeOutboundSelectValue(value)}
+        width="full"
+        value={encodeOutboundSelectValue(hasSelectedOutbound ? value : "")}
         onValueChange={(next) => onChange(decodeOutboundSelectValue(next))}
         disabled={disabled}
       >
-        <SelectTrigger
-          id={id}
-          className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
-        >
+        <SelectTrigger id={id}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="w-(--anchor-width) max-w-(--anchor-width)">
+        <SelectContent>
           <SelectItem value={DEFAULT_OUTBOUND_VALUE}>{t("sing-box default")}</SelectItem>
-          {outbounds.data.outbounds.map((outbound) => (
-            <SelectItem
-              key={outbound.tag}
-              value={encodeOutboundSelectValue(outbound.tag)}
-              className="min-w-0"
-            >
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="min-w-0 truncate">{outbound.tag}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {proxyDisplayType(outbound.type)}
-                  {outbound.urlTestDelay > 0 ? ` · ${outbound.urlTestDelay}ms` : ""}
+          {outbounds.data.outbounds.map((outbound) => {
+            const meta = [
+              proxyDisplayType(outbound.type),
+              outbound.urlTestDelay > 0 ? `${outbound.urlTestDelay}ms` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return (
+              <SelectItem key={outbound.tag} value={encodeOutboundSelectValue(outbound.tag)}>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <bdi className="block min-w-0 truncate">{outbound.tag}</bdi>
+                  {meta ? (
+                    <span dir="ltr" className="shrink-0 text-xs text-muted-foreground tabular-mono">
+                      {meta}
+                    </span>
+                  ) : null}
                 </span>
-              </span>
-            </SelectItem>
-          ))}
+              </SelectItem>
+            );
+          })}
         </SelectContent>
       </Select>
     </div>
@@ -631,17 +637,15 @@ export function NetworkQualityView() {
               <div className="flex flex-col gap-2">
                 <Label htmlFor={maxRuntimeId}>{t("Max runtime")}</Label>
                 <Select
+                  width="full"
                   value={String(maxRuntime)}
                   onValueChange={(value) => setMaxRuntime(Number(value))}
                   disabled={running}
                 >
-                  <SelectTrigger
-                    id={maxRuntimeId}
-                    className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
-                  >
+                  <SelectTrigger id={maxRuntimeId}>
                     <SelectValue />
                   </SelectTrigger>
-                  <SelectContent className="w-(--anchor-width) max-w-(--anchor-width)">
+                  <SelectContent>
                     {[20, 30, 60].map((count) => (
                       <SelectItem key={count} value={String(count)}>
                         {t("{count} seconds", { count })}

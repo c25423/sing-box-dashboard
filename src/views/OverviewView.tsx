@@ -431,24 +431,19 @@ function ClashModeSelector({
           </TabsList>
         </Tabs>
       ) : (
-        <Select value={encodedValue} onValueChange={(next) => onChange(decodeClashModeValue(next))}>
-          <SelectTrigger
-            aria-label={label}
-            title={value || undefined}
-            className="w-full min-w-0 *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
-          >
+        <Select
+          width="full"
+          value={encodedValue}
+          onValueChange={(next) => onChange(decodeClashModeValue(next))}
+        >
+          <SelectTrigger aria-label={label} title={value || undefined}>
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="w-(--anchor-width) max-w-(--anchor-width)">
+          <SelectContent>
             <SelectGroup>
               {modes.map((mode) => (
-                <SelectItem
-                  key={mode}
-                  value={encodeClashModeValue(mode)}
-                  title={mode}
-                  className="min-w-0 *:[span]:last:min-w-0 *:[span]:last:flex-1"
-                >
-                  <span className="block min-w-0 truncate">{mode}</span>
+                <SelectItem key={mode} value={encodeClashModeValue(mode)} title={mode}>
+                  <bdi className="block truncate">{mode}</bdi>
                 </SelectItem>
               ))}
             </SelectGroup>

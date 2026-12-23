@@ -234,12 +234,20 @@ export function SetupView(props: {
 
         <CardFooter className="flex-col items-stretch gap-2.5">
           <div className="flex items-center justify-between gap-3">
-            <span className="text-xs font-semibold text-muted-foreground">{t("Appearance")}</span>
-            <AppearanceSelect value={props.theme} onChange={props.onThemeChange} />
+            <span className="min-w-0 truncate text-xs font-semibold text-muted-foreground">
+              {t("Appearance")}
+            </span>
+            <AppearanceSelect
+              value={props.theme}
+              onChange={props.onThemeChange}
+              className="max-w-[60%]"
+            />
           </div>
           <div className="flex items-center justify-between gap-3">
-            <span className="text-xs font-semibold text-muted-foreground">{t("Language")}</span>
-            <LanguageSelect />
+            <span className="min-w-0 truncate text-xs font-semibold text-muted-foreground">
+              {t("Language")}
+            </span>
+            <LanguageSelect className="max-w-[60%]" />
           </div>
         </CardFooter>
       </Card>

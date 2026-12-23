@@ -408,7 +408,9 @@ function AddDeviceMenu({ provider }: { provider: UsbipProvider }) {
                       <span className="flex size-4 shrink-0 items-center justify-center">
                         {entry.attached && <Check className="size-3.5" />}
                       </span>
-                      <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+                      <bdi className="block min-w-0 flex-1 truncate">
+                        {entry.label}
+                      </bdi>
                       <span dir="ltr" className="shrink-0 text-xs text-muted-foreground tabular-mono">
                         {entry.vidPid}
                       </span>

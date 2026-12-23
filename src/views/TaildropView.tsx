@@ -37,6 +37,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type {
@@ -745,6 +746,7 @@ function InboxRow({
               {t("Share")}
             </DropdownMenuItem>
           )}
+          <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => setConfirmingDelete(true)}>
             <Trash2 className="size-4" />
             {t("Delete")}

@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   useSyncExternalStore,
@@ -37,6 +38,8 @@ export type { Language, LanguagePreference, MessageKey };
 export type TextDirection = "ltr" | "rtl";
 export type TranslateParams = Record<string, string | number>;
 export type Translate = (key: MessageKey, params?: TranslateParams) => string;
+
+const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 const pluralRulesCache = new Map<Language, Intl.PluralRules>();
 
@@ -86,6 +89,14 @@ export function useI18n(): I18n {
   return i18n;
 }
 
+function DocumentDirectionSync({ language, dir }: { language: Language; dir: TextDirection }) {
+  useIsomorphicLayoutEffect(() => {
+    document.documentElement.lang = language;
+    document.documentElement.dir = dir;
+  }, [language, dir]);
+  return null;
+}
+
 export function I18nProvider(props: { children: ReactNode }) {
   const [preference, setPreferenceState] = useState<LanguagePreference>(() =>
     loadLanguagePreference(),
@@ -100,11 +111,6 @@ export function I18nProvider(props: { children: ReactNode }) {
   const language = preference === "auto" ? systemLanguage : preference;
   const dir: TextDirection = language === "fa" ? "rtl" : "ltr";
   const isRtl = dir === "rtl";
-
-  useEffect(() => {
-    document.documentElement.lang = language;
-    document.documentElement.dir = dir;
-  }, [language, dir]);
 
   const value = useMemo<I18n>(
     () => ({
@@ -123,6 +129,7 @@ export function I18nProvider(props: { children: ReactNode }) {
 
   return (
     <DirectionProvider direction={dir}>
+      <DocumentDirectionSync language={language} dir={dir} />
       <I18nContext.Provider value={value}>{props.children}</I18nContext.Provider>
     </DirectionProvider>
   );
@@ -130,22 +137,12 @@ export function I18nProvider(props: { children: ReactNode }) {
 
 export function LanguageSelect(props: { className?: string }) {
   const { t, preference, setPreference } = useI18n();
-  const items = useMemo(() => {
-    const map: Record<string, string> = { auto: t("System") };
-    for (const lang of LANGUAGES) {
-      map[lang.value] = lang.label;
-    }
-    return map;
-  }, [t]);
 
   return (
     <Select
       value={preference}
-      items={items}
       onValueChange={(value) => {
-        if (value !== null) {
-          setPreference(value as LanguagePreference);
-        }
+        setPreference(value as LanguagePreference);
       }}
     >
       <SelectTrigger className={props.className} aria-label={t("Language")}>
@@ -155,7 +152,7 @@ export function LanguageSelect(props: { className?: string }) {
         <SelectItem value="auto">{t("System")}</SelectItem>
         {LANGUAGES.map((lang) => (
           <SelectItem key={lang.value} value={lang.value}>
-            {lang.label}
+            <bdi className="block truncate">{lang.label}</bdi>
           </SelectItem>
         ))}
       </SelectContent>

@@ -830,7 +830,7 @@ export function LogsView() {
       >
         <MoreHorizontal className="size-4" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end">
         <DropdownMenuItem disabled={filtered.length === 0} onClick={copyLogs}>
           <Copy className="size-4" />
           <span>{t("To Clipboard")}</span>

@@ -114,11 +114,6 @@ export function AppearanceSelect({
     <Select
       value={value}
       onValueChange={(next) => onChange(next as ThemePreference)}
-      items={{
-        auto: t("System"),
-        light: t("Light"),
-        dark: t("Dark"),
-      }}
     >
       <SelectTrigger className={className} aria-label={t("Appearance")}>
         <SelectValue />
@@ -242,7 +237,7 @@ export function PreferencesView(props: {
 
       <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
         <div className="flex items-center justify-between gap-4 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
               <SunMoon className="size-4" />
             </span>
@@ -250,11 +245,15 @@ export function PreferencesView(props: {
               {t("Appearance")}
             </span>
           </div>
-          <AppearanceSelect value={props.theme} onChange={props.onThemeChange} />
+          <AppearanceSelect
+            value={props.theme}
+            onChange={props.onThemeChange}
+            className="max-w-[60%]"
+          />
         </div>
 
         <div className="flex items-center justify-between gap-4 px-4 py-3">
-          <div className="flex min-w-0 items-center gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground">
               <Globe className="size-4" />
             </span>
@@ -262,7 +261,7 @@ export function PreferencesView(props: {
               {t("Language")}
             </span>
           </div>
-          <LanguageSelect />
+          <LanguageSelect className="max-w-[60%]" />
         </div>
       </div>
 
@@ -439,16 +438,6 @@ export function TerminalConfigurationView() {
     [activeFontFamily],
   );
 
-  const fontFamilyItems = useMemo(
-    () => Object.fromEntries(fontFamilyOptions.map((family) => [family, family])),
-    [fontFamilyOptions],
-  );
-
-  const fontSizeItems = useMemo(
-    () => Object.fromEntries(FONT_SIZES.map((size) => [String(size), String(size)])),
-    [],
-  );
-
   return (
     <div className="space-y-6">
       <PageHeader
@@ -476,7 +465,7 @@ export function TerminalConfigurationView() {
         </h2>
         <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
           <div className="flex items-center justify-between gap-4 px-4 py-3">
-            <span className="truncate text-sm leading-5 font-normal text-foreground">
+            <span className="min-w-0 flex-1 truncate text-sm leading-5 font-normal text-foreground">
               {t("Font family")}
             </span>
             <Select
@@ -484,15 +473,14 @@ export function TerminalConfigurationView() {
               onValueChange={(val) =>
                 update({ fontFamily: val === DEFAULT_TERMINAL_FONT_NAME ? "" : val })
               }
-              items={fontFamilyItems}
             >
-              <SelectTrigger aria-label={t("Font family")}>
+              <SelectTrigger aria-label={t("Font family")} className="max-w-[60%]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent align="end">
                 {fontFamilyOptions.map((family) => (
                   <SelectItem key={family} value={family}>
-                    {family}
+                    <bdi className="block truncate">{family}</bdi>
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -500,13 +488,12 @@ export function TerminalConfigurationView() {
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3">
-            <span className="truncate text-sm leading-5 font-normal text-foreground">
+            <span className="min-w-0 flex-1 truncate text-sm leading-5 font-normal text-foreground">
               {t("Font size")}
             </span>
             <Select
               value={String(config.fontSize)}
               onValueChange={(value) => update({ fontSize: Number(value) })}
-              items={fontSizeItems}
             >
               <SelectTrigger aria-label={t("Font size")}>
                 <SelectValue />
