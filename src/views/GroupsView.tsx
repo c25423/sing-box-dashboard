@@ -1,55 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
-import {
-  AlertTriangle,
-  ChevronDown,
-  CornerDownRight,
-  Folder,
-  Loader2,
-  Search,
-  Zap,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Folder, Loader2, Zap } from "lucide-react";
 
-import { proxyDisplayType } from "@/api/format";
 import { useStream } from "@/api/stream";
 import { useApi } from "@/app/context";
 import { showError } from "@/app/errorStore";
 import { useI18n } from "@/app/i18n";
 import { useLatestRef } from "@/app/useLatest";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { PageToolbar } from "@/components/layout/PageToolbar";
-import { SearchInput } from "@/components/shared/SearchInput";
 import { StreamStates } from "@/components/shared/StreamBanner";
-import { Button } from "@/components/ui/button";
-import {
-  Drawer,
-  DrawerClose,
-  DrawerContent,
-  DrawerDescription,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerTitle,
-  DrawerTrigger,
-} from "@/components/ui/drawer";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Group, GroupItem } from "@/gen/daemon/started_service_pb";
 import { useViewport } from "@/hooks/useViewport";
 import { cn } from "@/lib/utils";
 import {
-  delayToneTextClass,
-  GroupPickerContent,
-  OutboundTypeBadge,
-} from "./groups/GroupPicker";
-import { filterGroupsByTag } from "./groups/groupPickerModel";
-import {
   buildGroupsSnapshot,
   createPendingUrlTest,
-  itemDelayDisplay,
   pruneFailedTags,
   reconcilePendingUrlTests,
   settlePendingUrlTestRpc,
   type GroupsSnapshot,
   type PendingUrlTest,
 } from "./groups/groupUrlTest";
+import { OutboundSelect } from "./groups/OutboundSelect";
+import { selectWidestSizerTags } from "./groups/outboundSelectModel";
 
 const PENDING_SELECTION_SETTLE_MS = 3000;
 
@@ -108,10 +80,9 @@ function setsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boole
 export function GroupsView() {
   const api = useApi();
   const { t } = useI18n();
-  const { isMobile, isLandscapePhone } = useViewport();
+  const { isLandscapePhone } = useViewport();
   const groups = useStream(api.groups);
 
-  const [search, setSearch] = useState("");
   const [openGroup, setOpenGroup] = useState<string | null>(null);
   const [testingTags, setTestingTags] = useState<ReadonlySet<string>>(() => new Set());
   const [failedTags, setFailedTags] = useState<ReadonlySet<string>>(() => new Set());
@@ -135,18 +106,21 @@ export function GroupsView() {
   const hasGroups = groupItems.length > 0;
   const urlTestDisabled = groups.phase !== "active";
 
-  const query = search.trim().toLowerCase();
-  const visibleGroups = useMemo(
-    () => filterGroupsByTag(groupItems, query),
-    [groupItems, query],
-  );
-
-  const hasVisibleGroups = visibleGroups.length > 0;
-
   const groupsByTag = useMemo(
     () => new Map(groupItems.map((group) => [group.tag, group])),
     [groupItems],
   );
+
+  const sizerTags = useMemo(() => selectWidestSizerTags(groupItems), [groupItems]);
+
+  const groupRowKeys = useMemo(() => {
+    const seen = new Map<string, number>();
+    return groupItems.map((group) => {
+      const count = seen.get(group.tag) ?? 0;
+      seen.set(group.tag, count + 1);
+      return count === 0 ? group.tag : `${group.tag}#${count}`;
+    });
+  }, [groupItems]);
 
   const syncTestingTags = useCallback(() => {
     const next = new Set(pendingTestsRef.current.keys());
@@ -457,473 +431,131 @@ export function GroupsView() {
   );
 
   return (
-    <div
-      className={cn(
-        "flex w-full flex-col",
-        isLandscapePhone ? "gap-2.5" : "gap-3",
-      )}
-    >
+    <div className={cn("flex w-full flex-col", isLandscapePhone ? "gap-2.5" : "gap-4")}>
       <PageHeader title={t("Groups")} />
-
-      {hasGroups && (
-        <PageToolbar
-          start={
-            <SearchInput
-              value={search}
-              onChange={setSearch}
-              className="w-full"
-            />
-          }
-        />
-      )}
 
       <StreamStates
         snapshot={groups}
         loaded={groups.data.loaded}
-        empty={!hasVisibleGroups}
-        emptyIcon={hasGroups && query !== "" ? Search : Folder}
-        emptyMessage={t(hasGroups && query !== "" ? "No matching groups" : "Empty groups")}
+        empty={!hasGroups}
+        emptyIcon={Folder}
+        emptyMessage={t("Empty groups")}
       />
 
-      {hasVisibleGroups && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,300px),1fr))] gap-3">
-          {visibleGroups.map((group) => {
-            const selectedTag = pendingSelection[group.tag]?.target ?? group.selected;
-            const isSelectionPending = pendingSelection[group.tag] !== undefined;
-            const isOpen = openGroup === group.tag && group.items.length > 0;
-            const isGroupTesting = testingTags.has(group.tag);
+      {hasGroups && (
+        <div className="@container/groups w-full">
+          <div
+            role="list"
+            aria-label={t("Groups")}
+            className="flex flex-col gap-3 @lg/groups:grid @lg/groups:grid-cols-[minmax(0,1fr)_auto_auto] @lg/groups:gap-x-1.5 @lg/groups:gap-y-2.5"
+          >
+            {groupItems.map((group, index) => {
+              const selectedTag = pendingSelection[group.tag]?.target ?? group.selected;
+              const isSelectionPending = pendingSelection[group.tag] !== undefined;
+              const isOpen =
+                openGroup === group.tag && groups.phase === "active" && group.items.length > 0;
+              const isGroupTesting = testingTags.has(group.tag);
+              const testAllDisabled =
+                isGroupTesting || urlTestDisabled || group.items.length === 0;
 
-            if (group.items.length === 0) {
               return (
-                <GroupCardShell
-                  key={group.tag}
-                  group={group}
-                  selectedTag={selectedTag}
-                  isSelectionPending={isSelectionPending}
-                  isOpen={false}
-                  testingGroup={isGroupTesting}
-                  urlTestDisabled={urlTestDisabled}
-                  testingTags={testingTags}
-                  failedTags={failedTags}
-                />
+                <div
+                  key={groupRowKeys[index]}
+                  role="listitem"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-2.5 gap-y-2.5 rounded-3xl border border-border bg-card px-3.5 py-3 text-card-foreground @lg/groups:col-span-3 @lg/groups:min-h-[54px] @lg/groups:grid-cols-subgrid @lg/groups:grid-rows-1 @lg/groups:gap-x-1.5 @lg/groups:gap-y-0 @lg/groups:rounded-full @lg/groups:py-2 @lg/groups:ps-5 @lg/groups:pe-2"
+                >
+                  <div className="col-start-1 row-start-1 flex min-w-0 items-center @lg/groups:pe-3">
+                    <span
+                      className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground"
+                      dir="auto"
+                      title={group.tag}
+                    >
+                      {group.tag}
+                    </span>
+                  </div>
+
+                  <div className="col-span-2 row-start-2 grid w-full min-w-0 grid-cols-[minmax(0,1fr)] items-center @lg/groups:col-span-1 @lg/groups:col-start-2 @lg/groups:row-start-1 @lg/groups:min-w-[clamp(240px,42cqi,360px)] @lg/groups:max-w-[min(480px,56cqi)]">
+                    {index === 0 && sizerTags.length > 0 && (
+                      <div
+                        aria-hidden="true"
+                        className="col-start-1 row-start-1 pointer-events-none invisible hidden h-0 overflow-hidden select-none @lg/groups:block"
+                      >
+                        {sizerTags.map((tag) => (
+                          <div
+                            key={tag}
+                            className="flex w-max items-center gap-2 border border-transparent px-3.5 text-sm leading-5 font-normal"
+                          >
+                            <span className="pe-px whitespace-nowrap" dir="auto">
+                              {tag}
+                            </span>
+                            <span className="inline-grid shrink-0 items-center px-2 text-xs leading-4 font-normal">
+                              <span
+                                className="col-start-1 row-start-1 tabular-mono whitespace-nowrap"
+                                dir="ltr"
+                              >
+                                9999ms
+                              </span>
+                              <span className="col-start-1 row-start-1 whitespace-nowrap">
+                                {t("Offline")}
+                              </span>
+                            </span>
+                            <span className="size-4 shrink-0" />
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div className="col-start-1 row-start-1 min-w-0">
+                      <OutboundSelect
+                        group={group}
+                        selectedTag={selectedTag}
+                        isSelectionPending={isSelectionPending}
+                        isOpen={isOpen}
+                        testingGroup={isGroupTesting}
+                        urlTestDisabled={urlTestDisabled}
+                        testingTags={testingTags}
+                        failedTags={failedTags}
+                        onOpenChange={(open) =>
+                          setOpenGroup((prev) =>
+                            open
+                              ? groups.phase === "active"
+                                ? group.tag
+                                : null
+                              : prev === group.tag
+                                ? null
+                                : prev,
+                          )
+                        }
+                        onTestTag={(tag) => runURLTest(tag)}
+                        onSelectItem={(item) => handleSelectItem(group, item)}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    data-slot="group-test-all-btn"
+                    disabled={testAllDisabled}
+                    aria-busy={isGroupTesting || undefined}
+                    aria-label={`${t("Test all")}: ${group.tag}`}
+                    title={t("Test all")}
+                    onClick={() => runURLTest(group.tag)}
+                    className={cn(
+                      "relative col-start-2 row-start-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-input/50 text-muted-foreground transition-colors outline-none after:absolute after:-inset-1.5 after:content-[''] hover:bg-input/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none dark:bg-input/80 dark:hover:bg-input @lg/groups:col-start-3 @lg/groups:size-9 @lg/groups:bg-transparent @lg/groups:after:inset-0 @lg/groups:hover:bg-muted @lg/groups:dark:bg-transparent @lg/groups:dark:hover:bg-muted/60",
+                      testAllDisabled && !isGroupTesting && "opacity-50",
+                    )}
+                  >
+                    {isGroupTesting ? (
+                      <Loader2 className="size-4 animate-spin text-foreground" aria-hidden="true" />
+                    ) : (
+                      <Zap className="size-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               );
-            }
-
-            return (
-              <PopoverGroupCard
-                key={group.tag}
-                group={group}
-                selectedTag={selectedTag}
-                isSelectionPending={isSelectionPending}
-                isOpen={isOpen}
-                testingGroup={isGroupTesting}
-                urlTestDisabled={urlTestDisabled}
-                testingTags={testingTags}
-                failedTags={failedTags}
-                groupsByTag={groupsByTag}
-                mobile={isMobile}
-                onOpenChange={(open) =>
-                  setOpenGroup((prev) =>
-                    open ? group.tag : prev === group.tag ? null : prev,
-                  )
-                }
-                onTestGroup={() => runURLTest(group.tag)}
-                onTestTag={(tag) => runURLTest(tag)}
-                onSelectItem={(item) => handleSelectItem(group, item)}
-              />
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface PopoverGroupCardProps {
-  group: Group;
-  selectedTag: string;
-  isSelectionPending: boolean;
-  isOpen: boolean;
-  testingGroup: boolean;
-  urlTestDisabled: boolean;
-  testingTags: ReadonlySet<string>;
-  failedTags: ReadonlySet<string>;
-  groupsByTag: ReadonlyMap<string, Group>;
-  mobile: boolean;
-  onOpenChange: (open: boolean) => void;
-  onTestGroup: () => void;
-  onTestTag: (tag: string) => void;
-  onSelectItem: (item: GroupItem) => void;
-}
-
-function PopoverGroupCard({
-  group,
-  selectedTag,
-  isSelectionPending,
-  isOpen,
-  testingGroup,
-  urlTestDisabled,
-  testingTags,
-  failedTags,
-  groupsByTag,
-  mobile,
-  onOpenChange,
-  onTestGroup,
-  onTestTag,
-  onSelectItem,
-}: PopoverGroupCardProps) {
-  const { t } = useI18n();
-  const cardRef = useRef<HTMLDivElement>(null);
-  const escapeHandlerRef = useRef<(() => boolean) | null>(null);
-
-  const isOwnDelayControl = useCallback((target: EventTarget | null): boolean => {
-    return (
-      target instanceof Element &&
-      cardRef.current !== null &&
-      cardRef.current.contains(target) &&
-      target.closest('[data-slot="group-delay-slot"], [data-slot="group-delay-btn"]') !== null
-    );
-  }, []);
-
-  const handleOpenChange = useCallback(
-    (
-      nextOpen: boolean,
-      eventDetails: {
-        reason: string;
-        event?: Event;
-        cancel: () => void;
-      },
-    ) => {
-      if (!nextOpen) {
-        if (
-          !mobile &&
-          eventDetails.reason === "outside-press" &&
-          isOwnDelayControl(eventDetails.event?.target ?? null)
-        ) {
-          eventDetails.cancel();
-          return;
-        }
-        if (eventDetails.reason === "escape-key") {
-          const evt = eventDetails.event as KeyboardEvent | undefined;
-          if (evt && (evt.isComposing || evt.keyCode === 229)) {
-            eventDetails.cancel();
-            return;
-          }
-          if (escapeHandlerRef.current?.()) {
-            eventDetails.cancel();
-            return;
-          }
-        }
-      }
-      onOpenChange(nextOpen);
-    },
-    [isOwnDelayControl, mobile, onOpenChange],
-  );
-
-  const pickerContent = (
-    <GroupPickerContent
-      key={group.tag}
-      group={group}
-      selected={selectedTag}
-      isSelectionPending={isSelectionPending}
-      testingGroup={testingGroup}
-      urlTestDisabled={urlTestDisabled}
-      testingTags={testingTags}
-      failedTags={failedTags}
-      groupsByTag={groupsByTag}
-      escapeHandlerRef={escapeHandlerRef}
-      onTestGroup={onTestGroup}
-      onTestTag={onTestTag}
-      onSelectItem={onSelectItem}
-      mobile={mobile}
-    />
-  );
-
-  if (mobile) {
-    return (
-      <Drawer open={isOpen} onOpenChange={handleOpenChange}>
-        <GroupCardShell
-          ref={cardRef}
-          group={group}
-          selectedTag={selectedTag}
-          isSelectionPending={isSelectionPending}
-          isOpen={isOpen}
-          testingGroup={testingGroup}
-          urlTestDisabled={urlTestDisabled}
-          testingTags={testingTags}
-          failedTags={failedTags}
-          onTestSelected={selectedTag !== "" ? () => onTestTag(selectedTag) : undefined}
-          triggerMode="drawer"
-        />
-        <DrawerContent className="flex flex-col gap-0 overflow-hidden p-0">
-          <DrawerHeader className="sr-only">
-            <DrawerTitle>{group.tag}</DrawerTitle>
-            <DrawerDescription>{group.tag}</DrawerDescription>
-          </DrawerHeader>
-          {pickerContent}
-          <DrawerFooter>
-            <DrawerClose render={<Button type="button" variant="outline" />}>
-              {t("Close")}
-            </DrawerClose>
-          </DrawerFooter>
-        </DrawerContent>
-      </Drawer>
-    );
-  }
-
-  return (
-    <Popover open={isOpen} modal={false} onOpenChange={handleOpenChange}>
-      <GroupCardShell
-        ref={cardRef}
-        group={group}
-        selectedTag={selectedTag}
-        isSelectionPending={isSelectionPending}
-        isOpen={isOpen}
-        testingGroup={testingGroup}
-        urlTestDisabled={urlTestDisabled}
-        testingTags={testingTags}
-        failedTags={failedTags}
-        onTestSelected={selectedTag !== "" ? () => onTestTag(selectedTag) : undefined}
-        triggerMode="popover"
-      />
-      <PopoverContent
-        anchor={cardRef}
-        align="start"
-        sideOffset={6}
-        collisionPadding={12}
-        initialFocus={false}
-        className="@container flex max-h-[min(var(--available-height),480px)] w-(--anchor-width) max-w-[calc(100vw-24px)] flex-col gap-0 overflow-hidden rounded-3xl p-0"
-      >
-        {pickerContent}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-interface GroupCardShellProps {
-  ref?: Ref<HTMLDivElement>;
-  group: Group;
-  selectedTag: string;
-  isSelectionPending: boolean;
-  isOpen: boolean;
-  testingGroup: boolean;
-  urlTestDisabled: boolean;
-  testingTags: ReadonlySet<string>;
-  failedTags: ReadonlySet<string>;
-  onTestSelected?: () => void;
-  triggerMode?: "popover" | "drawer" | "static";
-}
-
-function GroupCardShell({
-  ref,
-  group,
-  selectedTag,
-  isSelectionPending,
-  isOpen,
-  testingGroup,
-  urlTestDisabled,
-  testingTags,
-  failedTags,
-  onTestSelected,
-  triggerMode = "static",
-  ...rest
-}: GroupCardShellProps) {
-  const { t } = useI18n();
-  const interactive = group.items.length > 0 && triggerMode !== "static";
-
-  const selectedItem = useMemo(
-    () => group.items.find((item) => item.tag === selectedTag),
-    [group.items, selectedTag],
-  );
-  const groupDisplayType = proxyDisplayType(group.type);
-  const selectedDisplayType =
-    selectedItem !== undefined ? proxyDisplayType(selectedItem.type) : "";
-  const delayInfo = selectedItem !== undefined ? itemDelayDisplay(selectedItem) : null;
-  const selectedTesting = selectedTag !== "" && testingTags.has(selectedTag);
-  const selectedFailed =
-    selectedTag !== "" && !selectedTesting && delayInfo === null && failedTags.has(selectedTag);
-  const selectedTestDisabled =
-    selectedTesting || urlTestDisabled || selectedItem === undefined;
-
-  const cardTriggerTitle =
-    selectedTag !== "" ? `${group.tag} · ${selectedTag}` : group.tag;
-  const cardTriggerAriaLabel = `${group.tag}${groupDisplayType !== "" ? `, ${groupDisplayType}` : ""}${selectedTag !== "" ? `, ${selectedTag}` : ""}`;
-  const selectedTestTitle = selectedFailed ? t("Test failed") : t("Latency test");
-  const selectedTestAriaLabel =
-    delayInfo !== null
-      ? `${t("Latency test")}: ${selectedTag} (${delayInfo.label})`
-      : selectedFailed
-        ? `${t("Latency test")}: ${selectedTag} (${t("Test failed")})`
-        : `${t("Latency test")}: ${selectedTag}`;
-
-  const topRowContent = (
-    <>
-      <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span
-          className="min-w-0 truncate text-base leading-[22px] font-semibold tracking-[-0.01em] text-foreground"
-          dir="auto"
-          title={!interactive ? group.tag : undefined}
-        >
-          {group.tag}
-        </span>
-        {groupDisplayType !== "" && (
-          <OutboundTypeBadge responsive className="ms-auto">
-            {groupDisplayType}
-          </OutboundTypeBadge>
-        )}
-      </span>
-      <span className="flex w-14 shrink-0 items-center justify-center" aria-hidden="true">
-        {interactive && (
-          <ChevronDown
-            className={cn(
-              "size-3.5 text-muted-foreground/70 transition-transform duration-150",
-              isOpen && "rotate-180 text-foreground",
-            )}
-          />
-        )}
-      </span>
-    </>
-  );
-
-  return (
-    <div
-      ref={ref}
-      {...rest}
-      className={cn(
-        "@container relative flex flex-col rounded-3xl border bg-card text-card-foreground transition-colors",
-        isOpen
-          ? "border-primary/40 bg-accent/30 ring-1 ring-primary/20"
-          : interactive
-            ? "border-border hover:border-foreground/20 hover:bg-accent/25 has-[[data-slot=group-delay-slot]:hover]:border-border has-[[data-slot=group-delay-slot]:hover]:bg-card"
-            : "border-border opacity-75",
-      )}
-    >
-      <div className="flex flex-1 flex-col justify-between gap-2 pt-3.5 pb-2.5 ps-4 pe-2.5">
-        {/* Top row: group tag + type badge + top-right chevron */}
-        {interactive && triggerMode === "popover" ? (
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                aria-label={cardTriggerAriaLabel}
-                title={cardTriggerTitle}
-                className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-start outline-none after:absolute after:inset-0 after:rounded-3xl after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring/50"
-              />
-            }
-          >
-            {topRowContent}
-          </PopoverTrigger>
-        ) : interactive && triggerMode === "drawer" ? (
-          <DrawerTrigger
-            render={
-              <button
-                type="button"
-                aria-label={cardTriggerAriaLabel}
-                title={cardTriggerTitle}
-                className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 text-start outline-none after:absolute after:inset-0 after:rounded-3xl after:content-[''] focus-visible:after:ring-2 focus-visible:after:ring-ring/50"
-              />
-            }
-          >
-            {topRowContent}
-          </DrawerTrigger>
-        ) : (
-          <div className="flex w-full min-w-0 items-center gap-2.5">{topRowContent}</div>
-        )}
-
-        {/* Bottom row: arrow indicator + selected outbound name + type badge + selected outbound latency test button */}
-        <div className="flex min-h-7 min-w-0 items-center gap-2.5">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span
-                className="flex size-3.5 shrink-0 items-center justify-center"
-                aria-hidden="true"
-              >
-                {isSelectionPending ? (
-                  <Loader2 className="size-3 animate-spin text-primary" />
-                ) : (
-                  <CornerDownRight
-                    className={cn(
-                      "size-[13px] -translate-y-px rtl:-scale-x-100",
-                      selectedTag ? "text-muted-foreground/70" : "text-muted-foreground/45",
-                    )}
-                  />
-                )}
-              </span>
-              <span
-                className={cn(
-                  "min-w-0 truncate text-xs leading-tight font-normal",
-                  selectedTag ? "text-foreground" : "text-muted-foreground",
-                )}
-                dir="auto"
-                title={!interactive && selectedTag ? selectedTag : undefined}
-              >
-                {selectedTag || "—"}
-              </span>
-            </span>
-            {selectedDisplayType !== "" && (
-              <OutboundTypeBadge responsive className="ms-auto">
-                {selectedDisplayType}
-              </OutboundTypeBadge>
-            )}
+            })}
           </div>
-
-          {selectedItem !== undefined && onTestSelected !== undefined ? (
-            <div data-slot="group-delay-slot" className="relative z-10 shrink-0">
-              <button
-                type="button"
-                data-slot="group-delay-btn"
-                disabled={selectedTestDisabled}
-                aria-busy={selectedTesting || undefined}
-                title={selectedTestTitle}
-                aria-label={selectedTestAriaLabel}
-                onClick={onTestSelected}
-                className={cn(
-                  "group/delay inline-flex h-7 w-14 shrink-0 cursor-pointer items-center justify-center rounded-full px-1.5 text-xs font-normal transition-colors outline-none hover:bg-foreground/10 focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50 dark:hover:bg-foreground/12 [&>*]:pointer-events-none",
-                  !selectedTesting && delayInfo !== null
-                    ? delayToneTextClass(delayInfo.tone)
-                    : "text-muted-foreground",
-                )}
-              >
-                {selectedTesting ? (
-                  <Loader2
-                    className="size-3.5 animate-spin text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                ) : delayInfo !== null ? (
-                  <span
-                    className={cn("tabular-mono", testingGroup && "animate-pulse opacity-60")}
-                    dir="ltr"
-                  >
-                    {delayInfo.label}
-                  </span>
-                ) : selectedFailed ? (
-                  <AlertTriangle
-                    className={cn(
-                      "size-3.5 text-status-bad",
-                      testingGroup && "animate-pulse opacity-60",
-                    )}
-                    aria-hidden="true"
-                  />
-                ) : testingGroup ? (
-                  <span
-                    className="tabular-mono animate-pulse text-xs text-muted-foreground/70"
-                    aria-hidden="true"
-                  >
-                    ···
-                  </span>
-                ) : (
-                  <Zap
-                    className="size-3.5 text-muted-foreground/65 transition-colors group-hover/delay:text-foreground"
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
-            </div>
-          ) : (
-            <span className="w-14 shrink-0" aria-hidden="true" />
-          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

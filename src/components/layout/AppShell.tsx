@@ -252,7 +252,6 @@ export function AppShell({
     route.page === "connections" ||
     route.page === "logs" ||
     route.page === "tools/tailscale/ssh";
-  const isFullWidthView = isFullHeightView || route.page === "groups";
   const dockedHeader = isOverlay && !isFullHeightView;
 
   const hasTaildrop = started && capabilities.supports("taildrop");
@@ -325,8 +324,7 @@ export function AppShell({
                   <div
                     ref={setHeaderSlot}
                     className={cn(
-                      "w-full px-(--page-px)",
-                      !isFullWidthView && "mx-auto max-w-4xl",
+                      "mx-auto w-full max-w-4xl px-(--page-px)",
                       isLandscapePhone ? "pt-2 pb-1" : isPortraitMobile ? "pt-3 pb-2" : "pt-5 pb-2",
                     )}
                   />
@@ -335,15 +333,8 @@ export function AppShell({
               <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
                 <div
                   className={cn(
-                    "w-full px-(--page-px) pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]",
-                    !isFullWidthView && "mx-auto max-w-4xl",
-                    dockedHeader
-                      ? "pt-1"
-                      : isLandscapePhone
-                        ? "pt-2"
-                        : isFullWidthView
-                          ? "pt-5"
-                          : "pt-6",
+                    "mx-auto w-full max-w-4xl px-(--page-px) pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]",
+                    dockedHeader ? "pt-1" : "pt-6",
                   )}
                 >
                   {children}
