@@ -713,7 +713,7 @@ function StandardOutboundList({
         hasClassicScrollbar ? "py-1.5 ps-2 pe-px" : "py-1.5 px-2",
       )}
     >
-      <div role="list" aria-label={groupTag} className="flex flex-col gap-0.5">
+      <div role="list" aria-label={groupTag} className="flex flex-col">
         {items.map((item, index) => (
           <div key={item.tag} role="listitem" data-row-index={index}>
             {renderRow(item, index)}
@@ -804,7 +804,7 @@ function VirtualizedOutboundList({
               role="listitem"
               aria-setsize={items.length}
               aria-posinset={virtualRow.index + 1}
-              className="absolute start-0 top-0 w-full pb-0.5"
+              className="absolute start-0 top-0 w-full"
               style={{
                 height: `${virtualRow.size}px`,
                 transform: `translateY(${virtualRow.start}px)`,
@@ -910,7 +910,7 @@ function OutboundRow({
       data-selected={selected || undefined}
       data-highlighted={highlighted || undefined}
       className={cn(
-        "group/row flex h-8 items-center gap-1 rounded-full px-0.5 transition-colors",
+        "group/row flex h-9 items-center gap-1 rounded-full px-0.5 transition-colors",
         highlighted && selected
           ? "bg-primary/[0.13] text-foreground ring-1 ring-inset ring-ring/30 dark:bg-primary/[0.18]"
           : highlighted
@@ -929,7 +929,7 @@ function OutboundRow({
           title={rowTitle}
           onFocus={onFocusRow}
           onClick={onSelect}
-          className="flex h-7 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-full px-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-full px-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
         >
           {leftContent}
         </button>
@@ -937,7 +937,7 @@ function OutboundRow({
         <div
           aria-current={selected ? "true" : undefined}
           title={rowTitle}
-          className="flex h-7 min-w-0 flex-1 cursor-default items-center gap-2 rounded-full px-1.5 text-start"
+          className="flex h-full min-w-0 flex-1 cursor-default items-center gap-2 rounded-full px-1.5 text-start"
         >
           {leftContent}
         </div>
@@ -958,7 +958,7 @@ function OutboundRow({
           onTest();
         }}
         className={cn(
-          "group/delay inline-flex h-7 w-14 shrink-0 cursor-pointer items-center justify-center rounded-full px-1.5 text-xs font-normal transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50",
+          "group/delay inline-flex h-8 w-14 shrink-0 cursor-pointer items-center justify-center rounded-full px-1.5 text-xs font-normal transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50",
           selected || highlighted
             ? "hover:bg-background hover:shadow-2xs hover:inset-ring hover:inset-ring-border/60 dark:hover:bg-popover dark:hover:inset-ring-foreground/12"
             : "hover:bg-foreground/10 dark:hover:bg-foreground/12",

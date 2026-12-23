@@ -2,7 +2,7 @@ import { proxyDisplayType } from "@/api/format";
 import type { Group, GroupItem } from "@/gen/daemon/started_service_pb";
 
 export const VIRTUALIZE_THRESHOLD = 40;
-export const ITEM_ROW_HEIGHT = 34; // h-8 (32px) + 2px gap
+export const ITEM_ROW_HEIGHT = 36; // h-9 (36px)
 
 export function filterGroupsByTag(
   groups: readonly Group[],
