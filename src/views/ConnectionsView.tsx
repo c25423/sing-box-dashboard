@@ -80,10 +80,14 @@ import {
   type ConnectionTableColumnId,
 } from "./connections/connectionPreferences";
 
-const STATE_OPTIONS: readonly { value: ConnectionStateFilter; label: MessageKey }[] = [
-  { value: "active", label: "Active" },
-  { value: "closed", label: "Closed" },
-  { value: "all", label: "All" },
+const STATE_OPTIONS: readonly {
+  value: ConnectionStateFilter;
+  label: MessageKey;
+  dotClass: string;
+}[] = [
+  { value: "active", label: "Active", dotClass: "bg-status-good" },
+  { value: "closed", label: "Closed", dotClass: "bg-status-bad" },
+  { value: "all", label: "All", dotClass: "bg-muted-foreground" },
 ];
 
 const EMPTY_MESSAGES: Readonly<Record<ConnectionStateFilter, MessageKey>> = {
@@ -655,6 +659,13 @@ export function ConnectionsView() {
                   value={option.value}
                   className={isPortraitMobile ? "flex-1 px-2.5" : "flex-auto"}
                 >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-1.5 shrink-0 rounded-full opacity-55 transition-opacity group-hover/tabs-trigger:opacity-100 group-data-active/tabs-trigger:opacity-100",
+                      option.dotClass,
+                    )}
+                  />
                   <span>{t(option.label)}</span>
                 </TabsTrigger>
               ))}

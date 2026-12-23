@@ -743,7 +743,7 @@ export function LogsView() {
                 className={cn(
                   "size-1.5 shrink-0 rounded-full transition-opacity",
                   option.dotClass,
-                  !included && "opacity-35",
+                  !included && "opacity-35 group-hover/tabs-trigger:opacity-80",
                 )}
               />
               <span>{option.label}</span>
