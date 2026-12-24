@@ -447,7 +447,7 @@ export function GroupsView() {
           <div
             role="list"
             aria-label={t("Groups")}
-            className="flex flex-col gap-3 @lg/groups:grid @lg/groups:grid-cols-[minmax(0,1fr)_auto_auto] @lg/groups:gap-x-1.5 @lg/groups:gap-y-2.5"
+            className="flex flex-col gap-3 @lg/groups:grid @lg/groups:grid-cols-[minmax(0,1fr)_auto_auto] @lg/groups:gap-x-1.5"
           >
             {groupItems.map((group, index) => {
               const selectedTag = pendingSelection[group.tag]?.target ?? group.selected;
@@ -462,7 +462,7 @@ export function GroupsView() {
                 <div
                   key={groupRowKeys[index]}
                   role="listitem"
-                  className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-2.5 gap-y-2.5 rounded-3xl border border-border bg-card px-3.5 py-3 text-card-foreground @lg/groups:col-span-3 @lg/groups:min-h-[54px] @lg/groups:grid-cols-subgrid @lg/groups:grid-rows-1 @lg/groups:gap-x-1.5 @lg/groups:gap-y-0 @lg/groups:rounded-full @lg/groups:py-2 @lg/groups:ps-5 @lg/groups:pe-2"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-2.5 gap-y-2.5 rounded-3xl border border-border bg-card px-3.5 py-3 text-card-foreground @lg/groups:col-span-3 @lg/groups:grid-cols-subgrid @lg/groups:grid-rows-1 @lg/groups:gap-x-1.5 @lg/groups:gap-y-0 @lg/groups:ps-4 @lg/groups:pe-3"
                 >
                   <div className="col-start-1 row-start-1 flex min-w-0 items-center @lg/groups:pe-3">
                     <span
