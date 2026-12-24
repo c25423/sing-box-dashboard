@@ -31,14 +31,6 @@ describe("routeFromHash", () => {
       page: "tools/usbip",
       tag: "usb/1",
     });
-    expect(routeFromHash("#/tools/openconnect/corp")).toEqual({
-      page: "tools/openconnect",
-      tag: "corp",
-    });
-    expect(routeFromHash("#/tools/openvpn/home")).toEqual({
-      page: "tools/openvpn",
-      tag: "home",
-    });
   });
 
   it("parses SSH and terminal preferences routes cleanly while dropping desktop report routes", () => {
@@ -63,6 +55,8 @@ describe("routeFromHash", () => {
     expect(routeFromHash("#/tools/crash-reports")).toEqual({ page: "tools" });
     expect(routeFromHash("#/tools/oom-reports/item")).toEqual({ page: "tools" });
     expect(routeFromHash("#/tools/power-reports/item")).toEqual({ page: "tools" });
+    expect(routeFromHash("#/tools/openconnect/corp")).toEqual({ page: "tools" });
+    expect(routeFromHash("#/tools/openvpn/home")).toEqual({ page: "tools" });
     expect(routeFromHash("#/settings/app")).toEqual({ page: "settings" });
     expect(routeFromHash("#/settings/core")).toEqual({ page: "settings" });
   });
@@ -83,8 +77,6 @@ describe("route helpers", () => {
     expect(isStartedOnlyToolsSubpage("tools/tailscale/ssh")).toBe(true);
     expect(isStartedOnlyToolsSubpage("tools/tailscale/taildrop")).toBe(true);
     expect(isStartedOnlyToolsSubpage("tools/usbip")).toBe(true);
-    expect(isStartedOnlyToolsSubpage("tools/openconnect")).toBe(true);
-    expect(isStartedOnlyToolsSubpage("tools/openvpn")).toBe(true);
     expect(isStartedOnlyToolsSubpage("tools")).toBe(false);
     expect(isStartedOnlyToolsSubpage("tools/network-quality")).toBe(false);
     expect(isStartedOnlyToolsSubpage("tools/stun")).toBe(false);

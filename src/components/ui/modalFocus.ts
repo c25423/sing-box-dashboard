@@ -40,6 +40,15 @@ export function useMergedPopupRef<T extends HTMLElement>(
 }
 
 /**
+ * Returns whether the primary input pointer is coarse (touch devices, including tablets).
+ */
+export function isCoarsePointer(): boolean {
+  return (
+    typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches)
+  );
+}
+
+/**
  * Focuses the modal popup container (tabIndex=-1, outline-none) on touch or
  * coarse-pointer opens — including programmatic opens where `openType === ""` —
  * to avoid auto-opening mobile keyboards while keeping focus inside the modal.
@@ -48,10 +57,7 @@ export function createTouchSafeInitialFocus(
   popupRef: React.RefObject<HTMLElement | null>,
 ): (openType: string) => HTMLElement | boolean | null {
   return (openType) => {
-    if (
-      openType === "touch" ||
-      (typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches)
-    ) {
+    if (openType === "touch" || isCoarsePointer()) {
       return popupRef.current;
     }
     return true;

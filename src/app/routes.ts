@@ -20,8 +20,6 @@ export type Route =
     }
   | { page: "tools/tailscale/taildrop"; tag: string }
   | { page: "tools/usbip"; tag: string }
-  | { page: "tools/openconnect"; tag: string }
-  | { page: "tools/openvpn"; tag: string }
   | { page: "settings" }
   | { page: "settings/preferences" }
   | { page: "settings/preferences/terminal" }
@@ -72,10 +70,6 @@ export function routeFromHash(locationHash: string): Route {
           return { page: "tools/tailscale", tag: segments[2] ?? "" };
         case "usbip":
           return { page: "tools/usbip", tag: segments[2] ?? "" };
-        case "openconnect":
-          return { page: "tools/openconnect", tag: segments[2] ?? "" };
-        case "openvpn":
-          return { page: "tools/openvpn", tag: segments[2] ?? "" };
         default:
           return { page: "tools" };
       }
@@ -107,8 +101,6 @@ export function isStartedOnlyToolsSubpage(page: Route["page"]): boolean {
     page === "tools/tailscale" ||
     page === "tools/tailscale/ssh" ||
     page === "tools/tailscale/taildrop" ||
-    page === "tools/usbip" ||
-    page === "tools/openconnect" ||
-    page === "tools/openvpn"
+    page === "tools/usbip"
   );
 }

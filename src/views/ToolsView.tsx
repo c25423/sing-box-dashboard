@@ -1,4 +1,11 @@
-import { useEffect, useId, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import {
   Activity,
   AlertTriangle,
@@ -49,6 +56,12 @@ import {
 } from "@/gen/daemon/started_service_pb";
 import { useTaildropSendSessions } from "@/lib/taildropSend";
 import { cn } from "@/lib/utils";
+import {
+  TUNNEL_STATE_TONES,
+  TunnelEndpointDetailDialog,
+  tunnelEndpointTitle,
+  type TunnelEndpointSelection,
+} from "./tools/TunnelEndpointDetailDialog";
 
 const NETWORK_QUALITY_DEFAULT_URL = "https://mensura.cdn-apple.com/api/v1/gm/config";
 const STUN_DEFAULT_SERVER = "stun.voipgate.com:3478";
@@ -77,13 +90,6 @@ const TAILSCALE_STATE_TONES: Record<string, SemanticTone> = {
   NeedsLogin: "bad",
   NeedsMachineAuth: "bad",
   Starting: "medium",
-};
-
-const TUNNEL_STATE_TONES: Record<string, SemanticTone> = {
-  connecting: "medium",
-  "auth-pending": "bad",
-  connected: "good",
-  error: "bad",
 };
 
 export function StatusDot({
@@ -158,7 +164,7 @@ export function ToolListSurface({
   );
 }
 
-export function DataRow({
+function DataRow({
   label,
   value,
   mono = false,
@@ -352,36 +358,73 @@ function OpenVPNAndOpenConnectEndpointRows({ tailscaleRows }: { tailscaleRows: R
   const api = useApi();
   const openConnect = useStream(api.openConnect);
   const openVPN = useStream(api.openVPN);
+  const [selected, setSelected] = useState<{
+    kind: "openconnect" | "openvpn";
+    tag: string;
+  } | null>(null);
+
+  const tunnelItems = useMemo<TunnelEndpointSelection[]>(
+    () => [
+      ...openConnect.data.endpoints.map(
+        (endpoint): TunnelEndpointSelection => ({
+          kind: "openconnect",
+          endpoint,
+          title: tunnelEndpointTitle(
+            "OpenConnect",
+            endpoint.endpointTag,
+            openConnect.data.endpoints.length,
+          ),
+        }),
+      ),
+      ...openVPN.data.endpoints.map(
+        (endpoint): TunnelEndpointSelection => ({
+          kind: "openvpn",
+          endpoint,
+          title: tunnelEndpointTitle("OpenVPN", endpoint.endpointTag, openVPN.data.endpoints.length),
+        }),
+      ),
+    ],
+    [openConnect.data.endpoints, openVPN.data.endpoints],
+  );
+
+  const activeSelection = useMemo(
+    () =>
+      selected === null
+        ? null
+        : (tunnelItems.find(
+            (item) => item.kind === selected.kind && item.endpoint.endpointTag === selected.tag,
+          ) ?? null),
+    [selected, tunnelItems],
+  );
+
+  useEffect(() => {
+    if (selected !== null && activeSelection === null) {
+      setSelected(null);
+    }
+  }, [selected, activeSelection]);
+
   const rows = [
     ...tailscaleRows,
-    ...openConnect.data.endpoints.map((endpoint) => (
+    ...tunnelItems.map((item) => (
       <TunnelEndpointRow
-        key={`openconnect/${endpoint.endpointTag}`}
-        title={
-          openConnect.data.endpoints.length > 1 && endpoint.endpointTag !== ""
-            ? `OpenConnect: ${endpoint.endpointTag}`
-            : "OpenConnect"
-        }
-        state={endpoint.state}
-        stateText={endpoint.stateText}
-        onClick={() => navigate(`tools/openconnect/${encodeURIComponent(endpoint.endpointTag)}`)}
-      />
-    )),
-    ...openVPN.data.endpoints.map((endpoint) => (
-      <TunnelEndpointRow
-        key={`openvpn/${endpoint.endpointTag}`}
-        title={
-          openVPN.data.endpoints.length > 1 && endpoint.endpointTag !== ""
-            ? `OpenVPN: ${endpoint.endpointTag}`
-            : "OpenVPN"
-        }
-        state={endpoint.state}
-        stateText={endpoint.stateText}
-        onClick={() => navigate(`tools/openvpn/${encodeURIComponent(endpoint.endpointTag)}`)}
+        key={`${item.kind}/${item.endpoint.endpointTag}`}
+        title={item.title}
+        state={item.endpoint.state}
+        stateText={item.endpoint.stateText}
+        onClick={() => setSelected({ kind: item.kind, tag: item.endpoint.endpointTag })}
       />
     )),
   ];
-  return <EndpointsSection rows={rows} />;
+
+  return (
+    <>
+      <EndpointsSection rows={rows} />
+      <TunnelEndpointDetailDialog
+        selection={activeSelection}
+        onClose={() => setSelected(null)}
+      />
+    </>
+  );
 }
 
 function EndpointsSection({ rows }: { rows: ReactNode[] }) {

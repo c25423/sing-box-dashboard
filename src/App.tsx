@@ -53,8 +53,6 @@ import { ConnectionErrorView } from "@/views/ConnectionErrorView";
 import { ConnectionsView } from "@/views/ConnectionsView";
 import { GroupsView } from "@/views/GroupsView";
 import { LogsView } from "@/views/LogsView";
-import { OpenConnectView } from "@/views/OpenConnectView";
-import { OpenVPNView } from "@/views/OpenVPNView";
 import { OverviewView } from "@/views/OverviewView";
 import {
   PreferencesView,
@@ -334,10 +332,7 @@ function ShellContent(props: ShellProps & { onRetry: () => void }) {
       (route.page === "tools/usbip" && capabilities.ready && !capabilities.supports("usbip")) ||
       (route.page === "tools/tailscale/taildrop" &&
         capabilities.ready &&
-        !capabilities.supports("taildrop")) ||
-      ((route.page === "tools/openconnect" || route.page === "tools/openvpn") &&
-        capabilities.ready &&
-        !capabilities.supports("openVpnAndOpenConnect"));
+        !capabilities.supports("taildrop"));
     if (invisible) {
       navigate(isStartedOnlyToolsSubpage(route.page) ? "tools" : "overview", { force: true });
     }
@@ -399,8 +394,6 @@ function ShellContent(props: ShellProps & { onRetry: () => void }) {
         )}
         {route.page === "tools/tailscale/taildrop" && <TaildropView tag={route.tag} />}
         {route.page === "tools/usbip" && <UsbipView tag={route.tag} />}
-        {route.page === "tools/openconnect" && <OpenConnectView tag={route.tag} />}
-        {route.page === "tools/openvpn" && <OpenVPNView tag={route.tag} />}
         {route.page === "settings" && <SettingsView />}
         {route.page === "settings/preferences" && (
           <PreferencesView
