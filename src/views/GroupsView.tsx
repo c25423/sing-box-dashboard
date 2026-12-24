@@ -466,7 +466,7 @@ export function GroupsView() {
                 >
                   <div className="col-start-1 row-start-1 flex min-w-0 items-center @lg/groups:pe-3">
                     <span
-                      className="min-w-0 truncate text-sm leading-5 font-semibold text-foreground"
+                      className="min-w-0 truncate text-sm leading-5 font-normal text-foreground"
                       dir="auto"
                       title={group.tag}
                     >
