@@ -162,9 +162,7 @@ function SSHPrompt(props: {
 
       <div className="space-y-1.5 text-xs leading-4 text-muted-foreground">
         <p>
-          {t(
-            "If enabled, Connect will open the session directly without asking again. This also applies to the shortcut menu on this peer's entry in the peer list.",
-          )}
+          {t("If enabled, Connect will open the session directly without asking again.")}
         </p>
         <p>
           {t(

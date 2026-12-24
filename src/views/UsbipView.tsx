@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronRight, Loader2, Plus, Unplug, Usb } from "lucide-react";
+import { AlertTriangle, Check, Loader2, Plus, Unplug, Usb } from "lucide-react";
 
 import { useStream } from "@/api/stream";
 import { useApi, useNavigationGuard } from "@/app/context";
@@ -51,10 +51,9 @@ import {
   type UsbipProvider,
 } from "@/lib/usbipProvider";
 import { formatVidPid } from "@/lib/webusb";
-import { cn } from "@/lib/utils";
 import {
-  StatusDot,
   ToneBadge,
+  ToolDeviceRow,
   ToolListSurface,
   ToolSection,
   ToolsPageHeader,
@@ -439,54 +438,31 @@ function DeviceItem({ row, onOpen }: { row: DeviceRow; onOpen: (key: string) => 
   const { t } = useI18n();
   const subtitleParts = [row.vidPid, row.busId].filter((value): value is string => Boolean(value));
 
-  const body = (
-    <>
-      <StatusDot tone={row.state?.tone} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-sm font-semibold text-foreground">{row.name}</span>
-          {row.state && <ToneBadge tone={row.state.tone}>{row.state.label}</ToneBadge>}
-        </div>
-        {subtitleParts.length > 0 && (
-          <div dir="ltr" className="mt-0.5 truncate text-xs text-muted-foreground tabular-mono">
-            {subtitleParts.join(" · ")}
-          </div>
-        )}
-        {row.error && <div className="mt-1 text-xs break-words text-destructive">{row.error}</div>}
-      </div>
-      {row.descriptor && !row.onDetach && (
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground/70 rtl:rotate-180" />
-      )}
-    </>
-  );
-
   return (
-    <div className={cn("flex items-center gap-1", row.onDetach && "pe-2")}>
-      {row.descriptor ? (
-        <button
-          type="button"
-          onClick={() => onOpen(row.key)}
-          className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none"
-        >
-          {body}
-        </button>
-      ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start">{body}</div>
-      )}
-      {row.onDetach && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          title={t("Detach")}
-          aria-label={t("Detach")}
-          onClick={row.onDetach}
-        >
-          <Unplug className="size-4" />
-        </Button>
-      )}
-    </div>
+    <ToolDeviceRow
+      statusTone={row.state?.tone}
+      title={row.name}
+      badges={row.state ? <ToneBadge tone={row.state.tone}>{row.state.label}</ToneBadge> : undefined}
+      subtitle={subtitleParts.length > 0 ? subtitleParts.join(" · ") : undefined}
+      error={row.error}
+      onClick={row.descriptor ? () => onOpen(row.key) : undefined}
+      chevron={Boolean(row.descriptor && !row.onDetach)}
+      action={
+        row.onDetach ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            title={t("Detach")}
+            aria-label={t("Detach")}
+            onClick={row.onDetach}
+          >
+            <Unplug className="size-4" />
+          </Button>
+        ) : undefined
+      }
+    />
   );
 }
 

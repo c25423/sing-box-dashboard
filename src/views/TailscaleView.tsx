@@ -8,7 +8,6 @@ import {
   Laptop,
   Loader2,
   LogOut,
-  MoreHorizontal,
   Pencil,
   Play,
   Power,
@@ -72,12 +71,6 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { useViewport } from "@/hooks/useViewport";
 import type {
   TailscaleEndpointStatus,
@@ -92,6 +85,7 @@ import { taildropPath, useTaildropSend } from "./TaildropView";
 import {
   StatusDot,
   ToneBadge,
+  ToolDeviceRow,
   ToolListSurface,
   ToolSection,
   ToolsPageHeader,
@@ -223,7 +217,6 @@ export function TailscaleEndpointView(props: { tag: string }) {
               canSendFiles={canSendFiles}
               onShowPeer={setPeerDetail}
               onSendFiles={taildrop.send}
-              onConnectSSH={ssh.connect}
             />
           )}
         </div>
@@ -601,13 +594,11 @@ function PeerSections({
   canSendFiles,
   onShowPeer,
   onSendFiles,
-  onConnectSSH,
 }: {
   endpoint: TailscaleEndpointStatus;
   canSendFiles: (peer: TailscalePeer) => boolean;
   onShowPeer: (id: string) => void;
   onSendFiles: (peer: TailscalePeer, files: File[]) => void;
-  onConnectSSH: (peer: TailscalePeer) => void;
 }) {
   const now = useNow(30_000);
   const groups = endpoint.userGroups.flatMap((group) =>
@@ -628,7 +619,6 @@ function PeerSections({
                 onSendFiles={
                   canSendFiles(peer) ? (files) => onSendFiles(peer, files) : undefined
                 }
-                onConnectSSH={peerSSHAvailable(peer) ? () => onConnectSSH(peer) : undefined}
               />
             ))}
           </ToolListSurface>
@@ -675,97 +665,48 @@ function PeerRow({
   now,
   onOpen,
   onSendFiles,
-  onConnectSSH,
 }: {
   peer: TailscalePeer;
   now: number;
   onOpen: () => void;
   onSendFiles?: (files: File[]) => void;
-  onConnectSSH?: () => void;
 }) {
   const { t, language } = useI18n();
   const drop = useFileDrop(onSendFiles);
+  const address = peer.tailscaleIPs.find((ip) => ip !== "");
   const expiringSoon =
     peer.online &&
     !peer.expired &&
     peer.keyExpiry > 0n &&
     Number(peer.keyExpiry) * 1000 - now < 30 * 86400_000;
-  const hasBadges =
-    peer.online &&
-    (peer.shareeNode ||
-      peer.exitNode ||
-      peer.expired ||
-      expiringSoon ||
-      peer.sshHostKeys.length > 0);
 
   return (
-    <div
-      className={cn(
-        "flex items-center transition-colors",
-        onConnectSSH && "pe-2",
-        drop.active && "bg-primary/10 ring-2 ring-primary/50 ring-inset",
-      )}
-      {...drop.props}
-    >
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none active:bg-muted/70"
-      >
-        <StatusDot tone={peer.online ? "good" : "neutral"} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {peerDisplayName(peer)}
-            </span>
-            {peer.tailscaleIPs[0] && (
-              <span dir="ltr" className="text-xs text-muted-foreground tabular-mono">
-                {peer.tailscaleIPs[0]}
-              </span>
+    <ToolDeviceRow
+      statusTone={peer.online ? "good" : "neutral"}
+      title={peerDisplayName(peer)}
+      badges={
+        peer.online ? (
+          <>
+            {peer.shareeNode && <ToneBadge tone="bad">{t("Shared in")}</ToneBadge>}
+            {peer.exitNode && <ToneBadge tone="info">{t("Exit node")}</ToneBadge>}
+            {peer.expired && <ToneBadge tone="bad">{t("Expired")}</ToneBadge>}
+            {expiringSoon && (
+              <ToneBadge tone="neutral">
+                {t("Expires {time}", {
+                  time: formatRelativeTime(Number(peer.keyExpiry) * 1000, now, language),
+                })}
+              </ToneBadge>
             )}
-          </div>
-          {hasBadges && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              {peer.online && peer.shareeNode && <ToneBadge tone="bad">{t("Shared in")}</ToneBadge>}
-              {peer.online && peer.exitNode && <ToneBadge tone="info">{t("Exit node")}</ToneBadge>}
-              {peer.online && peer.expired && <ToneBadge tone="bad">{t("Expired")}</ToneBadge>}
-              {expiringSoon && (
-                <ToneBadge tone="neutral">
-                  {t("Expires {time}", {
-                    time: formatRelativeTime(Number(peer.keyExpiry) * 1000, now, language),
-                  })}
-                </ToneBadge>
-              )}
-              {peer.online && peer.sshHostKeys.length > 0 && <ToneBadge tone="good">SSH</ToneBadge>}
-            </div>
-          )}
-        </div>
-        <ChevronRight className="size-4 shrink-0 text-muted-foreground/70 rtl:rotate-180" />
-      </button>
-      {onConnectSSH && (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label={t("Actions")}
-                className="shrink-0 text-muted-foreground hover:text-foreground"
-              />
-            }
-          >
-            <MoreHorizontal className="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onClick={onConnectSSH}>
-              <Terminal className="size-4" />
-              <span>{t("Connect via SSH")}</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-    </div>
+            {peer.sshHostKeys.length > 0 && <ToneBadge tone="good">SSH</ToneBadge>}
+          </>
+        ) : undefined
+      }
+      subtitle={address}
+      onClick={onOpen}
+      chevron
+      className={cn(drop.active && "bg-primary/10 ring-2 ring-primary/50 ring-inset")}
+      {...drop.props}
+    />
   );
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -199,6 +199,69 @@ export function ToolsPageHeader({ title, actions }: { title: string; actions?: R
       actions={actions}
       back={{ label: t("Tools"), onClick: () => navigate("tools") }}
     />
+  );
+}
+
+export function ToolDeviceRow({
+  statusTone,
+  title,
+  badges,
+  subtitle,
+  error,
+  onClick,
+  chevron = false,
+  action,
+  className,
+  ...rest
+}: {
+  statusTone?: SemanticTone;
+  title: ReactNode;
+  badges?: ReactNode;
+  subtitle?: ReactNode;
+  error?: ReactNode;
+  onClick?: () => void;
+  chevron?: boolean;
+  action?: ReactNode;
+} & Omit<ComponentPropsWithoutRef<"div">, "title" | "onClick" | "children">) {
+  const body = (
+    <>
+      <StatusDot tone={statusTone} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <bdi className="min-w-0 truncate text-sm font-semibold text-foreground">{title}</bdi>
+          {badges}
+        </div>
+        {subtitle && (
+          <div className="mt-0.5 truncate text-xs text-muted-foreground tabular-mono">
+            <bdi dir="ltr">{subtitle}</bdi>
+          </div>
+        )}
+        {error && <div className="mt-1 text-xs break-words text-destructive">{error}</div>}
+      </div>
+      {chevron && (
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground/70 rtl:rotate-180" />
+      )}
+    </>
+  );
+
+  return (
+    <div
+      className={cn("flex items-center transition-colors", action && "gap-1 pe-2", className)}
+      {...rest}
+    >
+      {onClick ? (
+        <button
+          type="button"
+          onClick={onClick}
+          className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none active:bg-muted/70"
+        >
+          {body}
+        </button>
+      ) : (
+        <div className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start">{body}</div>
+      )}
+      {action}
+    </div>
   );
 }
 
