@@ -14,10 +14,9 @@ import {
   Download,
   FileText,
   Loader2,
-  MoreHorizontal,
   Pause,
   Play,
-  Share2,
+  Share,
   Trash2,
 } from "lucide-react";
 
@@ -31,6 +30,7 @@ import { useI18n } from "@/app/i18n";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { PageToolbar } from "@/components/layout/PageToolbar";
 import { DATA_ROW_HEIGHT } from "@/components/layout/rowMetrics";
+import { ActionTooltip } from "@/components/shared/ActionTooltip";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { StreamErrorBanner } from "@/components/shared/StreamBanner";
@@ -57,7 +57,6 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LogLevel } from "@/gen/daemon/started_service_pb";
 import { useViewport } from "@/hooks/useViewport";
 import { copyText } from "@/lib/clipboard";
-import { canShare, shareError, shareFile } from "@/lib/sharing";
 import { cn } from "@/lib/utils";
 import {
   getCachedFormattedLogTime,
@@ -117,13 +116,6 @@ function logFileName(): string {
   return `logs-${timestamp}.txt`;
 }
 
-function onShareError(error: unknown): void {
-  const reportableError = shareError(error);
-  if (reportableError !== null) {
-    showError(reportableError);
-  }
-}
-
 function levelBadgeClass(level: LogLevel): string {
   switch (level) {
     case LogLevel.PANIC:
@@ -171,6 +163,7 @@ export function LogsView() {
     snapshot: FrozenLogsSnapshot;
   } | null>(null);
   const [search, setSearch] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
   const [anchorSyncTick, setAnchorSyncTick] = useState(0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -686,7 +679,6 @@ export function LogsView() {
   };
 
   const logsText = () => filtered.map(({ entry }) => entry.rawText).join("\n");
-  const sharingAvailable = canShare();
 
   const copyLogs = () => {
     void copyText(logsText()).catch(showError);
@@ -699,10 +691,6 @@ export function LogsView() {
     anchor.download = logFileName();
     anchor.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const shareLogs = () => {
-    void shareFile(logFileName(), logsText(), "text/plain").catch(onShareError);
   };
 
   const clearLogs = () => {
@@ -760,43 +748,43 @@ export function LogsView() {
       awaitingDefaultLevel ||
       (logs.data.entries.length === 0 && logs.phase === "connecting"));
 
+  const pauseLabel = paused ? t("Resume") : t("Pause");
+
   const pauseButton = (
-    <Button
-      type="button"
-      variant={paused ? "default" : "outline"}
-      disabled={pauseDisabled}
-      onClick={togglePause}
-      aria-pressed={paused}
-      aria-label={paused ? t("Resume scrolling") : t("Pause scrolling")}
-      title={paused ? t("Resume scrolling") : t("Pause scrolling")}
-      className="shrink-0"
-    >
-      {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
-      <span>{paused ? t("Resume") : t("Pause")}</span>
-    </Button>
+    <ActionTooltip label={pauseLabel}>
+      <Button
+        type="button"
+        variant={paused ? "default" : "outline"}
+        size="icon"
+        disabled={pauseDisabled}
+        onClick={togglePause}
+        aria-label={pauseLabel}
+      >
+        {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+      </Button>
+    </ActionTooltip>
   );
 
   const canClearAll = logs.data.entries.length > 0 || sourceEntries.length > 0;
 
   const clearAllButton = (
     <AlertDialog>
-      <AlertDialogTrigger
-        disabled={!canClearAll}
-        render={
-          <Button
-            type="button"
-            variant="destructive"
-            size={isMobile ? "icon" : "default"}
-            disabled={!canClearAll}
-            aria-label={t("Clear All")}
-            title={t("Clear All")}
-            className="shrink-0"
-          />
-        }
-      >
-        <Trash2 className="size-4" />
-        {!isMobile ? <span>{t("Clear All")}</span> : null}
-      </AlertDialogTrigger>
+      <ActionTooltip label={t("Clear All")}>
+        <AlertDialogTrigger
+          disabled={!canClearAll}
+          render={
+            <Button
+              type="button"
+              variant="destructive"
+              size="icon"
+              disabled={!canClearAll}
+              aria-label={t("Clear All")}
+            />
+          }
+        >
+          <Trash2 className="size-4" />
+        </AlertDialogTrigger>
+      </ActionTooltip>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{t("Clear all logs?")}</AlertDialogTitle>
@@ -814,37 +802,42 @@ export function LogsView() {
     </AlertDialog>
   );
 
-  const overflowMenu = (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={t("More")}
-            title={t("More")}
-            className="shrink-0"
-          />
-        }
-      >
-        <MoreHorizontal className="size-4" />
-      </DropdownMenuTrigger>
+  const canShareLogs = filtered.length > 0;
+  if (shareOpen && !canShareLogs) {
+    setShareOpen(false);
+  }
+  const shareMenuOpen = shareOpen && canShareLogs;
+
+  const shareMenu = (
+    <DropdownMenu
+      open={shareMenuOpen}
+      onOpenChange={(nextOpen) => setShareOpen(nextOpen && canShareLogs)}
+    >
+      <ActionTooltip label={t("Share")} disabled={shareMenuOpen}>
+        <DropdownMenuTrigger
+          disabled={!canShareLogs}
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              disabled={!canShareLogs}
+              aria-label={t("Share")}
+            />
+          }
+        >
+          <Share className="size-4" />
+        </DropdownMenuTrigger>
+      </ActionTooltip>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={filtered.length === 0} onClick={copyLogs}>
+        <DropdownMenuItem disabled={!canShareLogs} onClick={copyLogs}>
           <Copy className="size-4" />
           <span>{t("To Clipboard")}</span>
         </DropdownMenuItem>
-        <DropdownMenuItem disabled={filtered.length === 0} onClick={saveLogs}>
+        <DropdownMenuItem disabled={!canShareLogs} onClick={saveLogs}>
           <Download className="size-4" />
           <span>{t("To File")}</span>
         </DropdownMenuItem>
-        {sharingAvailable ? (
-          <DropdownMenuItem disabled={filtered.length === 0} onClick={shareLogs}>
-            <Share2 className="size-4" />
-            <span>{t("Share")}</span>
-          </DropdownMenuItem>
-        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -954,9 +947,9 @@ export function LogsView() {
       title={t("Logs")}
       actions={
         <>
+          {shareMenu}
           {pauseButton}
           {clearAllButton}
-          {overflowMenu}
         </>
       }
     >

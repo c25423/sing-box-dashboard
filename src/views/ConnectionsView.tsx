@@ -41,6 +41,7 @@ import { useLatestRef } from "@/app/useLatest";
 import { PageLayout } from "@/components/layout/PageLayout";
 import { PageToolbar } from "@/components/layout/PageToolbar";
 import { DATA_ROW_HEIGHT } from "@/components/layout/rowMetrics";
+import { ActionTooltip } from "@/components/shared/ActionTooltip";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { StreamStates } from "@/components/shared/StreamBanner";
 import {
@@ -577,6 +578,7 @@ export function ConnectionsView() {
 
   const canCloseAll = connections.phase === "active" && liveCounts.active > 0;
   const pauseDisabled = !frozen && (!connections.data.loaded || connections.phase === "error");
+  const pauseLabel = frozen ? t("Resume") : t("Pause");
 
   return (
     <PageLayout
@@ -584,34 +586,36 @@ export function ConnectionsView() {
       title={t("Connections")}
       actions={
         <>
-          <Button
-            type="button"
-            variant={frozen ? "default" : "outline"}
-            disabled={pauseDisabled}
-            aria-pressed={frozen}
-            onClick={handleToggleFreeze}
-          >
-            {frozen ? <Play className="size-4" /> : <Pause className="size-4" />}
-            <span>{frozen ? t("Resume") : t("Pause")}</span>
-          </Button>
+          <ActionTooltip label={pauseLabel}>
+            <Button
+              type="button"
+              variant={frozen ? "default" : "outline"}
+              size="icon"
+              disabled={pauseDisabled}
+              aria-label={pauseLabel}
+              onClick={handleToggleFreeze}
+            >
+              {frozen ? <Play className="size-4" /> : <Pause className="size-4" />}
+            </Button>
+          </ActionTooltip>
 
           <AlertDialog>
-            <AlertDialogTrigger
-              disabled={!canCloseAll}
-              render={
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size={isMobile ? "icon" : "default"}
-                  disabled={!canCloseAll}
-                  aria-label={t("Close All")}
-                  title={t("Close All")}
-                />
-              }
-            >
-              <X className="size-4" />
-              {!isMobile ? <span>{t("Close All")}</span> : null}
-            </AlertDialogTrigger>
+            <ActionTooltip label={t("Close All")}>
+              <AlertDialogTrigger
+                disabled={!canCloseAll}
+                render={
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="icon"
+                    disabled={!canCloseAll}
+                    aria-label={t("Close All")}
+                  />
+                }
+              >
+                <X className="size-4" />
+              </AlertDialogTrigger>
+            </ActionTooltip>
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>{t("Close all active connections?")}</AlertDialogTitle>

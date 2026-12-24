@@ -171,8 +171,6 @@ export const TRANSLATIONS = {
 
   "Error": { "zh-Hans": "错误", "zh-Hant": "錯誤", "fa": "خطا", "ru": "Ошибка" },
   "Default": { "zh-Hans": "默认", "zh-Hant": "默認", "fa": "پیش‌فرض", "ru": "По умолчанию" },
-  "Pause scrolling": { "zh-Hans": "暂停滚动", "zh-Hant": "暫停滾動", "fa": "مکث پیمایش", "ru": "Приостановить прокрутку" },
-  "Resume scrolling": { "zh-Hans": "恢复滚动", "zh-Hant": "恢復滾動", "fa": "ادامه پیمایش", "ru": "Возобновить прокрутку" },
   "Log Level": { "zh-Hans": "日志级别", "zh-Hant": "日誌級別", "fa": "سطح گزارش", "ru": "Уровень журнала" },
   "To Clipboard": { "zh-Hans": "到剪贴板", "zh-Hant": "到剪貼板", "fa": "به کلیپ‌بورد", "ru": "В буфер обмена" },
   "To File": { "zh-Hans": "到文件", "zh-Hant": "到文件", "fa": "به فایل", "ru": "В файл" },
