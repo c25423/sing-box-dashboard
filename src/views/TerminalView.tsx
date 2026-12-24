@@ -2,7 +2,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { Check, Copy, Loader2, MoreHorizontal, Plus, Terminal as TerminalIcon, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { useStream } from "@/api/stream";
 import { navigate, useApi, useIsMobile, useNavigationGuard } from "@/app/context";
@@ -10,7 +10,7 @@ import { showError } from "@/app/errorStore";
 import { useKeyboardInset, useTerminalConfig } from "@/app/hooks";
 import { useI18n } from "@/app/i18n";
 import { useLatestRef } from "@/app/useLatest";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout } from "@/components/layout/PageLayout";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { TerminalSessionLayout } from "@/components/shared/TerminalSessionLayout";
 import { SYMBOL_BAR_HEIGHT } from "@/components/shared/TerminalSymbolBar";
@@ -35,7 +35,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { StartedService, type TailscalePeer } from "@/gen/daemon/started_service_pb";
-import { useViewport } from "@/hooks/useViewport";
 import { allPeers, peerDisplayName } from "@/lib/tailscale";
 import {
   buildSSHSession,
@@ -65,7 +64,6 @@ import {
   terminalFontSize,
   type Scheme,
 } from "@/lib/terminalTheme";
-import { cn } from "@/lib/utils";
 
 export function TailscaleSSHView(props: {
   tag: string;
@@ -82,14 +80,14 @@ export function TailscaleSSHView(props: {
 
   if (!peer) {
     return (
-      <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
-        <PageHeader
-          title="SSH"
-          back={{
-            label: "Tailscale",
-            onClick: () => navigate(`tools/tailscale/${encodeURIComponent(props.tag)}`),
-          }}
-        />
+      <PageLayout
+        variant="fill"
+        title="SSH"
+        back={{
+          label: "Tailscale",
+          onClick: () => navigate(`tools/tailscale/${encodeURIComponent(props.tag)}`),
+        }}
+      >
         {tailscale.data.loaded ? (
           <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-border bg-card">
             <EmptyState icon={TerminalIcon} title={t("Peer not found")} />
@@ -101,19 +99,17 @@ export function TailscaleSSHView(props: {
             </EmptyState>
           </div>
         )}
-      </div>
+      </PageLayout>
     );
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-1 flex-col gap-3">
-      <TailscaleSSHSession
-        tag={props.tag}
-        peer={peer}
-        username={props.username}
-        terminalType={props.terminalType}
-      />
-    </div>
+    <TailscaleSSHSession
+      tag={props.tag}
+      peer={peer}
+      username={props.username}
+      terminalType={props.terminalType}
+    />
   );
 }
 
@@ -146,44 +142,14 @@ export function TerminalOverlay(props: {
   const keyboardVisible = isMobile && keyboardInset > 100;
 
   return (
-    <div
-      className={cn(
-        "fixed inset-0 z-50 flex flex-col gap-3 bg-background pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pr-[calc(1rem+env(safe-area-inset-right,0px))] pl-[calc(1rem+env(safe-area-inset-left,0px))]",
-        keyboardVisible ? "pb-0" : "pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]",
-      )}
-    >
+    <div className="pt-safe fixed inset-0 z-50 flex flex-col bg-background [--page-safe-pl:var(--safe-area-inset-left)] [--page-safe-pr:var(--safe-area-inset-right)]">
       <TerminalContainer
         tag={props.tag}
         initialSession={props.initialSession}
         onClose={props.onClose}
+        disableBottomPadding={keyboardVisible}
       />
     </div>
-  );
-}
-
-function TerminalOverlayHeader(props: {
-  title: string;
-  subtitle?: string;
-  actions: ReactNode;
-}) {
-  const { isLandscapePhone } = useViewport();
-  return (
-    <header
-      className={cn(
-        "flex min-h-9 shrink-0 items-center justify-between gap-2 pb-1",
-        isLandscapePhone && "pb-0",
-      )}
-    >
-      <div className="min-w-0 flex-1">
-        <h1 className="truncate text-2xl leading-8 font-semibold tracking-[-0.02em] text-foreground">
-          {props.title}
-        </h1>
-        {props.subtitle ? (
-          <p className="truncate text-xs leading-4 text-muted-foreground">{props.subtitle}</p>
-        ) : null}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">{props.actions}</div>
-    </header>
   );
 }
 
@@ -206,6 +172,7 @@ function TerminalContainer(props: {
   onClose?: () => void;
   setWindowTitle?: boolean;
   peerID?: string;
+  disableBottomPadding?: boolean;
 }) {
   const api = useApi();
   const { t } = useI18n();
@@ -505,29 +472,22 @@ function TerminalContainer(props: {
   );
 
   return (
-    <>
-      {isOverlay ? (
-        <TerminalOverlayHeader
-          title={activeTitle}
-          subtitle={active?.statusLine ?? undefined}
-          actions={headerActions}
-        />
-      ) : (
-        <PageHeader
-          title={activeTitle}
-          subtitle={active?.statusLine ?? undefined}
-          back={
-            standalone
-              ? {
-                  label: "Tailscale",
-                  onClick: () => navigate(`tools/tailscale/${encodeURIComponent(props.tag)}`),
-                }
-              : undefined
-          }
-          actions={headerActions}
-        />
-      )}
-
+    <PageLayout
+      variant="fill"
+      title={activeTitle}
+      subtitle={active?.statusLine ?? undefined}
+      back={
+        standalone
+          ? {
+              label: "Tailscale",
+              onClick: () => navigate(`tools/tailscale/${encodeURIComponent(props.tag)}`),
+            }
+          : undefined
+      }
+      actions={headerActions}
+      hideSidebarToggle={isOverlay}
+      disableBottomPadding={props.disableBottomPadding}
+    >
       {state.sessions.length === 0 && (
         <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-border bg-card">
           <EmptyState icon={TerminalIcon} title={t("Session closed")} />
@@ -585,7 +545,7 @@ function TerminalContainer(props: {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </>
+    </PageLayout>
   );
 }
 
@@ -943,10 +903,10 @@ function TerminalSession(props: {
     wrapStyle.background = activeTheme.background;
   }
   if (barFloating) {
-    // TerminalOverlay zeroes its outer pb while the keyboard is open; standalone views subtract AppShell's pb.
+    // TerminalOverlay disables PageLayout's pb while the keyboard is open; standalone views subtract PageLayout's pb.
     wrapStyle.paddingBottom = props.inOverlay
       ? `${keyboardInset + SYMBOL_BAR_HEIGHT + 8}px`
-      : `calc(${keyboardInset + SYMBOL_BAR_HEIGHT + 8}px - max(0.75rem, env(safe-area-inset-bottom, 0px)))`;
+      : `calc(${keyboardInset + SYMBOL_BAR_HEIGHT + 8}px - var(--page-fill-pb))`;
   }
 
   return (

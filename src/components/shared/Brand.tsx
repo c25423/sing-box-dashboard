@@ -41,19 +41,20 @@ export function Brand({
           </svg>
         </span>
       ) : null}
-      <div className="flex min-w-0 flex-col items-start gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
         <span
           className={cn(
-            "font-semibold tracking-[-0.01em] text-foreground",
-            compact ? "text-sm leading-5" : "text-base leading-[22px]",
+            "font-semibold tracking-[-0.01em] whitespace-nowrap text-foreground",
+            compact ? "text-sm leading-5" : "text-base leading-5",
           )}
         >
           sing-box
         </span>
         {version ? (
           <span
-            className="tabular-mono max-w-full text-[11px] leading-snug text-muted-foreground break-words"
+            className="tabular-mono max-w-full truncate text-[11px] leading-3.5 text-muted-foreground"
             dir="ltr"
+            title={version}
           >
             {version}
           </span>

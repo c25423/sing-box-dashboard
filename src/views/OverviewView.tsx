@@ -31,7 +31,7 @@ import {
 import { showError } from "@/app/errorStore";
 import { usePendingValue } from "@/app/hooks";
 import { useI18n } from "@/app/i18n";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout } from "@/components/layout/PageLayout";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { Sparkline } from "@/components/shared/Sparkline";
 import { StreamBanner } from "@/components/shared/StreamBanner";
@@ -106,25 +106,24 @@ export function OverviewView() {
   }
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title={t("Overview")}
-        actions={
-          started ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label={t("Dashboard Items")}
-              title={t("Dashboard Items")}
-              onClick={() => setManaging(true)}
-            >
-              <SlidersHorizontal className="size-4" />
-            </Button>
-          ) : undefined
-        }
-      />
-
+    <PageLayout
+      title={t("Overview")}
+      actions={
+        started ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={t("Dashboard Items")}
+            title={t("Dashboard Items")}
+            onClick={() => setManaging(true)}
+          >
+            <SlidersHorizontal className="size-4" />
+          </Button>
+        ) : undefined
+      }
+      bodyClassName="gap-(--page-gap)"
+    >
       {started ? (
         <OverviewCards config={cardsConfig} />
       ) : stateLabel !== null ? (
@@ -142,7 +141,7 @@ export function OverviewView() {
         }}
         onClose={() => setManaging(false)}
       />
-    </div>
+    </PageLayout>
   );
 }
 
@@ -339,7 +338,7 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
   return (
     <>
       <StreamBanner snapshot={status} />
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-(--page-gap) sm:grid-cols-2">
         {visibleCards.map((card) => renderCard(card, wideCards.has(card)))}
       </div>
     </>

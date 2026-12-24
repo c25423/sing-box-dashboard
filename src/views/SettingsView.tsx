@@ -34,7 +34,7 @@ import {
 } from "@/app/deprecatedWarnings";
 import { useTerminalConfig } from "@/app/hooks";
 import { LanguageSelect, useI18n } from "@/app/i18n";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout } from "@/components/layout/PageLayout";
 import { EmptyState } from "@/components/shared/EmptyState";
 import {
   ReachabilityIndicator,
@@ -179,47 +179,43 @@ export function SettingsView() {
   const { t } = useI18n();
 
   return (
-    <div className="space-y-6">
-      <PageHeader title={t("Settings")} />
-
-      <div className="space-y-6">
-        <div className="space-y-2">
-          <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-            {t("General")}
-          </h2>
-          <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
-            <SettingsNavRow
-              icon={<SlidersHorizontal className="size-4" />}
-              title={t("Preferences")}
-              onClick={() => navigate("settings/preferences")}
-            />
-            <SettingsNavRow
-              icon={<ServerIcon className="size-4" />}
-              title={t("Servers")}
-              onClick={() => navigate("settings/servers")}
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
-            {t("About")}
-          </h2>
-          <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
-            <SettingsNavRow
-              icon={<FileText className="size-4" />}
-              title={t("Documentation")}
-              href="https://sing-box.sagernet.org"
-            />
-            <SettingsNavRow
-              icon={<Code2 className="size-4" />}
-              title={t("Source Code")}
-              href="https://github.com/SagerNet/sing-box-dashboard"
-            />
-          </div>
+    <PageLayout title={t("Settings")}>
+      <div className="space-y-2">
+        <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+          {t("General")}
+        </h2>
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          <SettingsNavRow
+            icon={<SlidersHorizontal className="size-4" />}
+            title={t("Preferences")}
+            onClick={() => navigate("settings/preferences")}
+          />
+          <SettingsNavRow
+            icon={<ServerIcon className="size-4" />}
+            title={t("Servers")}
+            onClick={() => navigate("settings/servers")}
+          />
         </div>
       </div>
-    </div>
+
+      <div className="space-y-2">
+        <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+          {t("About")}
+        </h2>
+        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+          <SettingsNavRow
+            icon={<FileText className="size-4" />}
+            title={t("Documentation")}
+            href="https://sing-box.sagernet.org"
+          />
+          <SettingsNavRow
+            icon={<Code2 className="size-4" />}
+            title={t("Source Code")}
+            href="https://github.com/SagerNet/sing-box-dashboard"
+          />
+        </div>
+      </div>
+    </PageLayout>
   );
 }
 
@@ -234,12 +230,10 @@ export function PreferencesView(props: {
   const isPrereleaseCore = (props.coreVersion ?? "").includes("-");
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("Preferences")}
-        back={{ label: t("Settings"), onClick: () => navigate("settings") }}
-      />
-
+    <PageLayout
+      title={t("Preferences")}
+      back={{ label: t("Settings"), onClick: () => navigate("settings") }}
+    >
       <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
         <div className="flex items-center justify-between gap-4 px-4 py-3">
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -314,7 +308,7 @@ export function PreferencesView(props: {
           </div>
         </div>
       ) : null}
-    </div>
+    </PageLayout>
   );
 }
 
@@ -444,12 +438,10 @@ export function TerminalConfigurationView() {
   );
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("Terminal Configuration")}
-        back={{ label: t("Preferences"), onClick: () => navigate("settings/preferences") }}
-      />
-
+    <PageLayout
+      title={t("Terminal Configuration")}
+      back={{ label: t("Preferences"), onClick: () => navigate("settings/preferences") }}
+    >
       <ThemeSchemeSection
         scheme="light"
         name={config.lightThemeName}
@@ -536,7 +528,7 @@ export function TerminalConfigurationView() {
           </div>
         </div>
       </div>
-    </div>
+    </PageLayout>
   );
 }
 
@@ -550,15 +542,14 @@ export function TerminalThemeEditorView(props: { scheme: Scheme }) {
   const invalid = value.trim() !== "" && parseCustomTheme(value) === null;
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title={t("Custom theme")}
-        back={{
-          label: t("Terminal Configuration"),
-          onClick: () => navigate("settings/preferences/terminal"),
-        }}
-      />
-
+    <PageLayout
+      title={t("Custom theme")}
+      back={{
+        label: t("Terminal Configuration"),
+        onClick: () => navigate("settings/preferences/terminal"),
+      }}
+      bodyClassName="gap-(--page-gap)"
+    >
       <div className="space-y-2">
         <textarea
           dir="ltr"
@@ -596,7 +587,7 @@ export function TerminalThemeEditorView(props: { scheme: Scheme }) {
           </a>
         </p>
       </div>
-    </div>
+    </PageLayout>
   );
 }
 
@@ -677,15 +668,14 @@ export function TerminalThemePickerView(props: { scheme: Scheme }) {
   };
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title={props.scheme === "dark" ? t("Dark") : t("Light")}
-        back={{
-          label: t("Terminal Configuration"),
-          onClick: () => navigate("settings/preferences/terminal"),
-        }}
-      />
-
+    <PageLayout
+      title={props.scheme === "dark" ? t("Dark") : t("Light")}
+      back={{
+        label: t("Terminal Configuration"),
+        onClick: () => navigate("settings/preferences/terminal"),
+      }}
+      bodyClassName="gap-(--page-gap)"
+    >
       <SearchInput value={query} onChange={setQuery} placeholder={t("Search themes")} />
 
       {loadError !== null ? (
@@ -729,7 +719,7 @@ export function TerminalThemePickerView(props: { scheme: Scheme }) {
           })}
         </div>
       )}
-    </div>
+    </PageLayout>
   );
 }
 
@@ -753,18 +743,16 @@ export function ServersView(props: {
   };
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t("Servers")}
-        back={{ label: t("Settings"), onClick: () => navigate("settings") }}
-        actions={
-          <Button type="button" onClick={() => setEditing("new")}>
-            <Plus className="size-4" />
-            <span>{t("Add")}</span>
-          </Button>
-        }
-      />
-
+    <PageLayout
+      title={t("Servers")}
+      back={{ label: t("Settings"), onClick: () => navigate("settings") }}
+      actions={
+        <Button type="button" onClick={() => setEditing("new")}>
+          <Plus className="size-4" />
+          <span>{t("Add")}</span>
+        </Button>
+      }
+    >
       {servers.length === 0 ? (
         <div className="rounded-3xl border border-border bg-card">
           <EmptyState icon={ServerIcon} title={t("No servers")} />
@@ -901,7 +889,7 @@ export function ServersView(props: {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </PageLayout>
   );
 }
 

@@ -17,7 +17,7 @@ import { navigate, useApi, useNow } from "@/app/context";
 import { showError } from "@/app/errorStore";
 import { useStreamOutage } from "@/app/hooks";
 import { useI18n } from "@/app/i18n";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout } from "@/components/layout/PageLayout";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { StreamErrorBanner } from "@/components/shared/StreamBanner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -257,34 +257,32 @@ export function TaildropView(props: { tag: string }) {
   };
 
   return (
-    <div className="flex w-full flex-col gap-6">
-      <PageHeader
-        title="Taildrop"
-        back={{ label: "Tailscale", onClick: () => navigate(endpointPath) }}
-        actions={
-          inbox.data.files.length > 0 ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button type="button" variant="outline" size="icon" aria-label={t("Others")} />
-                }
+    <PageLayout
+      title="Taildrop"
+      back={{ label: "Tailscale", onClick: () => navigate(endpointPath) }}
+      actions={
+        inbox.data.files.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button type="button" variant="outline" size="icon" aria-label={t("Others")} />
+              }
+            >
+              <MoreHorizontal className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                variant="destructive"
+                onClick={() => setConfirmDeleteAll(true)}
               >
-                <MoreHorizontal className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  variant="destructive"
-                  onClick={() => setConfirmDeleteAll(true)}
-                >
-                  <Trash2 className="size-4" />
-                  {t("Delete All")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          ) : undefined
-        }
-      />
-
+                <Trash2 className="size-4" />
+                {t("Delete All")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : undefined
+      }
+    >
       <StreamErrorBanner error={outage} />
 
       {!inbox.data.loaded && sending.length === 0 && outage === null && (
@@ -293,58 +291,56 @@ export function TaildropView(props: { tag: string }) {
         </EmptyState>
       )}
 
-      <div className="flex flex-col gap-6">
-        {sending.length > 0 && (
-          <ToolSection title={t("Send")}>
-            <div className="flex flex-col gap-3">
-              {sending.map((session) => (
-                <SendSessionSurface key={session.id} session={session} />
-              ))}
-            </div>
-          </ToolSection>
-        )}
+      {sending.length > 0 && (
+        <ToolSection title={t("Send")}>
+          <div className="flex flex-col gap-3">
+            {sending.map((session) => (
+              <SendSessionSurface key={session.id} session={session} />
+            ))}
+          </div>
+        </ToolSection>
+      )}
 
-        {inbox.data.receiving.length > 0 && (
-          <ToolSection title={t("Receive")}>
-            <ToolListSurface>
-              {inbox.data.receiving.map((file) => (
-                <TransferRow
-                  key={`${file.senderID}:${file.name}`}
-                  name={file.name}
-                  peer={file.senderName !== "" ? t("From {name}", { name: file.senderName }) : ""}
-                  transferred={Number(file.receivedBytes)}
-                  size={Number(file.size)}
-                  onCancel={() => {
-                    void api.client
-                      .cancelTaildropReceiving({
-                        endpointTag: props.tag,
-                        senderID: file.senderID,
-                        name: file.name,
-                      })
-                      .catch(showError);
-                  }}
-                />
-              ))}
-            </ToolListSurface>
-          </ToolSection>
-        )}
+      {inbox.data.receiving.length > 0 && (
+        <ToolSection title={t("Receive")}>
+          <ToolListSurface>
+            {inbox.data.receiving.map((file) => (
+              <TransferRow
+                key={`${file.senderID}:${file.name}`}
+                name={file.name}
+                peer={file.senderName !== "" ? t("From {name}", { name: file.senderName }) : ""}
+                transferred={Number(file.receivedBytes)}
+                size={Number(file.size)}
+                onCancel={() => {
+                  void api.client
+                    .cancelTaildropReceiving({
+                      endpointTag: props.tag,
+                      senderID: file.senderID,
+                      name: file.name,
+                    })
+                    .catch(showError);
+                }}
+              />
+            ))}
+          </ToolListSurface>
+        </ToolSection>
+      )}
 
-        {inbox.data.files.length > 0 && (
-          <ToolSection title={t("Files")}>
-            <ToolListSurface>
-              {inbox.data.files.map((file) => (
-                <InboxRow
-                  key={`${props.tag}:${file.name}`}
-                  endpointTag={props.tag}
-                  file={file}
-                  now={now}
-                  scopeSignal={scopeAbort.signal}
-                />
-              ))}
-            </ToolListSurface>
-          </ToolSection>
-        )}
-      </div>
+      {inbox.data.files.length > 0 && (
+        <ToolSection title={t("Files")}>
+          <ToolListSurface>
+            {inbox.data.files.map((file) => (
+              <InboxRow
+                key={`${props.tag}:${file.name}`}
+                endpointTag={props.tag}
+                file={file}
+                now={now}
+                scopeSignal={scopeAbort.signal}
+              />
+            ))}
+          </ToolListSurface>
+        </ToolSection>
+      )}
 
       <AlertDialog open={confirmDeleteAll} onOpenChange={setConfirmDeleteAll}>
         <AlertDialogContent size="sm">
@@ -362,7 +358,7 @@ export function TaildropView(props: { tag: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </PageLayout>
   );
 }
 

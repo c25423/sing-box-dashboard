@@ -28,7 +28,7 @@ import { useApi, useNow } from "@/app/context";
 import { showError } from "@/app/errorStore";
 import { useStreamOutage } from "@/app/hooks";
 import { useI18n } from "@/app/i18n";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout } from "@/components/layout/PageLayout";
 import { PageToolbar } from "@/components/layout/PageToolbar";
 import { DATA_ROW_HEIGHT } from "@/components/layout/rowMetrics";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -159,7 +159,7 @@ function rowTintClass(level: LogLevel): string {
 export function LogsView() {
   const api = useApi();
   const { t, language } = useI18n();
-  const { isMobile, isPortraitMobile, isLandscapePhone } = useViewport();
+  const { isMobile, isPortraitMobile } = useViewport();
   const logs = useStream(api.logs);
   const outage = useStreamOutage(logs, isTerminalCode(logs.errorCode));
   const now = useNow(60_000);
@@ -949,23 +949,17 @@ export function LogsView() {
   }
 
   return (
-    <div
-      className={cn(
-        "flex h-full min-h-0 w-full flex-1 flex-col",
-        isLandscapePhone ? "gap-2" : "gap-3",
-      )}
+    <PageLayout
+      variant="fill"
+      title={t("Logs")}
+      actions={
+        <>
+          {pauseButton}
+          {clearAllButton}
+          {overflowMenu}
+        </>
+      }
     >
-      <PageHeader
-        title={t("Logs")}
-        actions={
-          <>
-            {pauseButton}
-            {clearAllButton}
-            {overflowMenu}
-          </>
-        }
-      />
-
       <PageToolbar
         start={
           <SearchInput
@@ -977,10 +971,10 @@ export function LogsView() {
         end={levelControl}
       />
 
-      <StreamErrorBanner error={outage} className="shrink-0" />
+      <StreamErrorBanner error={outage} />
 
       {content}
-    </div>
+    </PageLayout>
   );
 }
 

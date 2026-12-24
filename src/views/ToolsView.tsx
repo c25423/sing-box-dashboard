@@ -33,7 +33,7 @@ import { useSupportsCapability } from "@/app/capabilities";
 import { navigate, useApi } from "@/app/context";
 import { useStreamingAction } from "@/app/hooks";
 import { useI18n } from "@/app/i18n";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout, type PageLayoutProps } from "@/components/layout/PageLayout";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -197,14 +197,18 @@ function DataRow({
   );
 }
 
-export function ToolsPageHeader({ title, actions }: { title: string; actions?: ReactNode }) {
+export function ToolsPageLayout({
+  children,
+  ...props
+}: Omit<PageLayoutProps, "back" | "variant">) {
   const { t } = useI18n();
   return (
-    <PageHeader
-      title={title}
-      actions={actions}
+    <PageLayout
+      {...props}
       back={{ label: t("Tools"), onClick: () => navigate("tools") }}
-    />
+    >
+      {children}
+    </PageLayout>
   );
 }
 
@@ -307,27 +311,24 @@ export function ToolsView() {
   const started = serviceStatus.data.status?.status === ServiceStatus_Type.STARTED;
 
   return (
-    <div className="flex w-full flex-col gap-6">
-      <PageHeader title={t("Tools")} />
-      <div className="flex flex-col gap-6">
-        {started && <EndpointRows />}
-        {started && <UsbipServerRows />}
-        <ToolSection title={t("Network")}>
-          <ToolListSurface>
-            <ToolNavRow
-              icon={<Activity className="size-4" />}
-              title={t("Network Quality")}
-              onClick={() => navigate("tools/network-quality")}
-            />
-            <ToolNavRow
-              icon={<ArrowLeftRight className="size-4" />}
-              title={t("STUN Test")}
-              onClick={() => navigate("tools/stun")}
-            />
-          </ToolListSurface>
-        </ToolSection>
-      </div>
-    </div>
+    <PageLayout title={t("Tools")}>
+      {started && <EndpointRows />}
+      {started && <UsbipServerRows />}
+      <ToolSection title={t("Network")}>
+        <ToolListSurface>
+          <ToolNavRow
+            icon={<Activity className="size-4" />}
+            title={t("Network Quality")}
+            onClick={() => navigate("tools/network-quality")}
+          />
+          <ToolNavRow
+            icon={<ArrowLeftRight className="size-4" />}
+            title={t("STUN Test")}
+            onClick={() => navigate("tools/stun")}
+          />
+        </ToolListSurface>
+      </ToolSection>
+    </PageLayout>
   );
 }
 
@@ -709,203 +710,200 @@ export function NetworkQualityView() {
   const showNetworkRows = progress !== null && (error === "" || hasNetworkMetrics);
 
   return (
-    <div className="flex w-full flex-col gap-6">
-      <ToolsPageHeader title={t("Network Quality")} />
-      <div className="flex flex-col gap-4">
-        <Card size="sm">
-          <CardContent>
-            <form
-              className="flex flex-col gap-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!running) {
-                  start();
-                }
-              }}
-            >
-              <div className="flex flex-col gap-2">
-                <Label htmlFor={configUrlId}>{t("Configuration URL")}</Label>
-                <Input
-                  id={configUrlId}
-                  dir="ltr"
-                  value={configURL}
-                  onChange={(event) => setConfigURL(event.target.value)}
+    <ToolsPageLayout title={t("Network Quality")} bodyClassName="gap-(--page-gap)">
+      <Card size="sm">
+        <CardContent>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!running) {
+                start();
+              }
+            }}
+          >
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={configUrlId}>{t("Configuration URL")}</Label>
+              <Input
+                id={configUrlId}
+                dir="ltr"
+                value={configURL}
+                onChange={(event) => setConfigURL(event.target.value)}
+                disabled={running}
+              />
+            </div>
+
+            <OutboundSelectField
+              value={outboundTag}
+              onChange={setOutboundTag}
+              disabled={running}
+            />
+
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={maxRuntimeId}>{t("Max runtime")}</Label>
+              <Select
+                width="full"
+                value={String(maxRuntime)}
+                onValueChange={(value) => setMaxRuntime(Number(value))}
+                disabled={running}
+              >
+                <SelectTrigger id={maxRuntimeId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[20, 30, 60].map((count) => (
+                    <SelectItem key={count} value={String(count)}>
+                      {t("{count} seconds", { count })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex flex-col gap-3 pt-1">
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor={serialId}>{t("Serial")}</Label>
+                <Switch
+                  id={serialId}
+                  checked={serial}
+                  onCheckedChange={setSerial}
                   disabled={running}
                 />
               </div>
-
-              <OutboundSelectField
-                value={outboundTag}
-                onChange={setOutboundTag}
-                disabled={running}
-              />
-
-              <div className="flex flex-col gap-2">
-                <Label htmlFor={maxRuntimeId}>{t("Max runtime")}</Label>
-                <Select
-                  width="full"
-                  value={String(maxRuntime)}
-                  onValueChange={(value) => setMaxRuntime(Number(value))}
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor={http3Id}>HTTP/3</Label>
+                <Switch
+                  id={http3Id}
+                  checked={http3}
+                  onCheckedChange={setHttp3}
                   disabled={running}
-                >
-                  <SelectTrigger id={maxRuntimeId}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {[20, 30, 60].map((count) => (
-                      <SelectItem key={count} value={String(count)}>
-                        {t("{count} seconds", { count })}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
               </div>
+            </div>
 
-              <div className="flex flex-col gap-3 pt-1">
-                <div className="flex items-center justify-between gap-4">
-                  <Label htmlFor={serialId}>{t("Serial")}</Label>
-                  <Switch
-                    id={serialId}
-                    checked={serial}
-                    onCheckedChange={setSerial}
-                    disabled={running}
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-4">
-                  <Label htmlFor={http3Id}>HTTP/3</Label>
-                  <Switch
-                    id={http3Id}
-                    checked={http3}
-                    onCheckedChange={setHttp3}
-                    disabled={running}
-                  />
-                </div>
-              </div>
+            <div className="flex flex-col gap-2 pt-1">
+              {running ? (
+                <Button type="button" variant="destructive" className="w-full" onClick={stop}>
+                  <Square className="size-3.5" />
+                  {t("Cancel test")}
+                </Button>
+              ) : (
+                <Button type="submit" className="w-full">
+                  <Play className="size-3.5" />
+                  {t("Start test")}
+                </Button>
+              )}
+            </div>
+          </form>
+        </CardContent>
+      </Card>
 
-              <div className="flex flex-col gap-2 pt-1">
-                {running ? (
-                  <Button type="button" variant="destructive" className="w-full" onClick={stop}>
-                    <Square className="size-3.5" />
-                    {t("Cancel test")}
-                  </Button>
-                ) : (
-                  <Button type="submit" className="w-full">
-                    <Play className="size-3.5" />
-                    {t("Start test")}
-                  </Button>
-                )}
+      {(running || progress !== null || error !== "") && (
+        <Card size="sm">
+          <CardHeader className="border-b border-border/50">
+            <CardTitle>{t("Results")}</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3 px-0 group-data-[size=sm]/card:px-0">
+            {error !== "" && (
+              <div className="px-4">
+                <Alert variant="destructive">
+                  <AlertTriangle className="size-4" />
+                  <AlertDescription className="break-words text-destructive">
+                    {error}
+                  </AlertDescription>
+                </Alert>
               </div>
-            </form>
+            )}
+            {showNetworkRows && (
+              <div className="divide-y divide-border/50">
+                <DataRow
+                  label={t("Idle latency")}
+                  value={progress.idleLatencyMs > 0 ? `${progress.idleLatencyMs} ms` : "-"}
+                  mono
+                  ltr
+                />
+                <DataRow
+                  label={t("Download")}
+                  value={
+                    <ResultValue
+                      pending={running && !finished && phase === 1}
+                      value={
+                        progress.downloadCapacity > 0n
+                          ? formatBitrate(progress.downloadCapacity)
+                          : "-"
+                      }
+                      badge={
+                        finished && progress.downloadCapacity > 0n ? (
+                          <AccuracyBadge accuracy={progress.downloadCapacityAccuracy} />
+                        ) : null
+                      }
+                    />
+                  }
+                />
+                <DataRow
+                  label={t("Upload")}
+                  value={
+                    <ResultValue
+                      pending={running && !finished && phase === 2}
+                      value={
+                        progress.uploadCapacity > 0n
+                          ? formatBitrate(progress.uploadCapacity)
+                          : "-"
+                      }
+                      badge={
+                        finished && progress.uploadCapacity > 0n ? (
+                          <AccuracyBadge accuracy={progress.uploadCapacityAccuracy} />
+                        ) : null
+                      }
+                    />
+                  }
+                />
+                <DataRow
+                  label={t("Download RPM")}
+                  value={
+                    <ResultValue
+                      pending={running && !finished && phase === 1}
+                      value={progress.downloadRPM > 0 ? String(progress.downloadRPM) : "-"}
+                      badge={
+                        finished && progress.downloadRPM > 0 ? (
+                          <AccuracyBadge accuracy={progress.downloadRPMAccuracy} />
+                        ) : null
+                      }
+                    />
+                  }
+                />
+                <DataRow
+                  label={t("Upload RPM")}
+                  value={
+                    <ResultValue
+                      pending={running && !finished && phase === 2}
+                      value={progress.uploadRPM > 0 ? String(progress.uploadRPM) : "-"}
+                      badge={
+                        finished && progress.uploadRPM > 0 ? (
+                          <AccuracyBadge accuracy={progress.uploadRPMAccuracy} />
+                        ) : null
+                      }
+                    />
+                  }
+                />
+                <DataRow
+                  label={t("Elapsed")}
+                  value={`${(Number(progress.elapsedMs) / 1000).toFixed(1)}s`}
+                  mono
+                  ltr
+                />
+              </div>
+            )}
+            {!progress && running && (
+              <div className="flex items-center gap-2 px-4 py-1 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                <span>{t("Fetching configuration...")}</span>
+              </div>
+            )}
           </CardContent>
         </Card>
-
-        {(running || progress !== null || error !== "") && (
-          <Card size="sm">
-            <CardHeader className="border-b border-border/50">
-              <CardTitle>{t("Results")}</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 px-0 group-data-[size=sm]/card:px-0">
-              {error !== "" && (
-                <div className="px-4">
-                  <Alert variant="destructive">
-                    <AlertTriangle className="size-4" />
-                    <AlertDescription className="break-words text-destructive">
-                      {error}
-                    </AlertDescription>
-                  </Alert>
-                </div>
-              )}
-              {showNetworkRows && (
-                <div className="divide-y divide-border/50">
-                  <DataRow
-                    label={t("Idle latency")}
-                    value={progress.idleLatencyMs > 0 ? `${progress.idleLatencyMs} ms` : "-"}
-                    mono
-                    ltr
-                  />
-                  <DataRow
-                    label={t("Download")}
-                    value={
-                      <ResultValue
-                        pending={running && !finished && phase === 1}
-                        value={
-                          progress.downloadCapacity > 0n
-                            ? formatBitrate(progress.downloadCapacity)
-                            : "-"
-                        }
-                        badge={
-                          finished && progress.downloadCapacity > 0n ? (
-                            <AccuracyBadge accuracy={progress.downloadCapacityAccuracy} />
-                          ) : null
-                        }
-                      />
-                    }
-                  />
-                  <DataRow
-                    label={t("Upload")}
-                    value={
-                      <ResultValue
-                        pending={running && !finished && phase === 2}
-                        value={
-                          progress.uploadCapacity > 0n
-                            ? formatBitrate(progress.uploadCapacity)
-                            : "-"
-                        }
-                        badge={
-                          finished && progress.uploadCapacity > 0n ? (
-                            <AccuracyBadge accuracy={progress.uploadCapacityAccuracy} />
-                          ) : null
-                        }
-                      />
-                    }
-                  />
-                  <DataRow
-                    label={t("Download RPM")}
-                    value={
-                      <ResultValue
-                        pending={running && !finished && phase === 1}
-                        value={progress.downloadRPM > 0 ? String(progress.downloadRPM) : "-"}
-                        badge={
-                          finished && progress.downloadRPM > 0 ? (
-                            <AccuracyBadge accuracy={progress.downloadRPMAccuracy} />
-                          ) : null
-                        }
-                      />
-                    }
-                  />
-                  <DataRow
-                    label={t("Upload RPM")}
-                    value={
-                      <ResultValue
-                        pending={running && !finished && phase === 2}
-                        value={progress.uploadRPM > 0 ? String(progress.uploadRPM) : "-"}
-                        badge={
-                          finished && progress.uploadRPM > 0 ? (
-                            <AccuracyBadge accuracy={progress.uploadRPMAccuracy} />
-                          ) : null
-                        }
-                      />
-                    }
-                  />
-                  <DataRow
-                    label={t("Elapsed")}
-                    value={`${(Number(progress.elapsedMs) / 1000).toFixed(1)}s`}
-                    mono
-                    ltr
-                  />
-                </div>
-              )}
-              {!progress && running && (
-                <div className="flex items-center gap-2 px-4 py-1 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  <span>{t("Fetching configuration...")}</span>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    </div>
+      )}
+    </ToolsPageLayout>
   );
 }
 
@@ -936,130 +934,127 @@ export function STUNTestView() {
   const showStunRows = progress !== null && (error === "" || stunHasResults);
 
   return (
-    <div className="flex w-full flex-col gap-6">
-      <ToolsPageHeader title={t("STUN Test")} />
-      <div className="flex flex-col gap-4">
-        <Card size="sm">
-          <CardContent>
-            <form
-              className="flex flex-col gap-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!running) {
-                  start();
-                }
-              }}
-            >
-              <div className="flex flex-col gap-2">
-                <Label htmlFor={serverId}>{t("Server")}</Label>
-                <Input
-                  id={serverId}
-                  dir="ltr"
-                  value={server}
-                  onChange={(event) => setServer(event.target.value)}
-                  disabled={running}
-                />
-              </div>
-
-              <OutboundSelectField
-                value={outboundTag}
-                onChange={setOutboundTag}
+    <ToolsPageLayout title={t("STUN Test")} bodyClassName="gap-(--page-gap)">
+      <Card size="sm">
+        <CardContent>
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!running) {
+                start();
+              }
+            }}
+          >
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={serverId}>{t("Server")}</Label>
+              <Input
+                id={serverId}
+                dir="ltr"
+                value={server}
+                onChange={(event) => setServer(event.target.value)}
                 disabled={running}
               />
+            </div>
 
-              <div className="flex flex-col gap-2 pt-1">
-                {running ? (
-                  <Button type="button" variant="destructive" className="w-full" onClick={stop}>
-                    <Square className="size-3.5" />
-                    {t("Cancel test")}
-                  </Button>
+            <OutboundSelectField
+              value={outboundTag}
+              onChange={setOutboundTag}
+              disabled={running}
+            />
+
+            <div className="flex flex-col gap-2 pt-1">
+              {running ? (
+                <Button type="button" variant="destructive" className="w-full" onClick={stop}>
+                  <Square className="size-3.5" />
+                  {t("Cancel test")}
+                </Button>
+              ) : (
+                <Button type="submit" className="w-full">
+                  <Play className="size-3.5" />
+                  {t("Start test")}
+                </Button>
+              )}
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+
+      {(running || progress !== null || error !== "") && (
+        <Card size="sm">
+          <CardHeader className="border-b border-border/50">
+            <CardTitle>{t("Results")}</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3 px-0 group-data-[size=sm]/card:px-0">
+            {error !== "" && (
+              <div className="px-4">
+                <Alert variant="destructive">
+                  <AlertTriangle className="size-4" />
+                  <AlertDescription className="break-words text-destructive">
+                    {error}
+                  </AlertDescription>
+                </Alert>
+              </div>
+            )}
+            {showStunRows && (
+              <div className="divide-y divide-border/50">
+                <DataRow
+                  label={t("External address")}
+                  value={progress.externalAddr || "-"}
+                  mono
+                  ltr
+                />
+                <DataRow
+                  label={t("Latency")}
+                  value={progress.latencyMs > 0 ? `${progress.latencyMs} ms` : "-"}
+                  mono
+                  ltr
+                />
+                {progress.isFinal && !progress.natTypeSupported ? (
+                  <DataRow label={t("NAT type detection")} value={t("Not supported by server")} />
                 ) : (
-                  <Button type="submit" className="w-full">
-                    <Play className="size-3.5" />
-                    {t("Start test")}
-                  </Button>
+                  <>
+                    <DataRow
+                      label={t("NAT mapping")}
+                      value={
+                        progress.natMapping > 0 ? (
+                          <ToneBadge tone={natMappingTone(progress.natMapping)}>
+                            {natMappingDescription(progress.natMapping)}
+                          </ToneBadge>
+                        ) : running ? (
+                          <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                        ) : (
+                          "-"
+                        )
+                      }
+                    />
+                    <DataRow
+                      label={t("NAT filtering")}
+                      value={
+                        progress.natFiltering > 0 ? (
+                          <ToneBadge tone={natFilteringTone(progress.natFiltering)}>
+                            {natFilteringDescription(progress.natFiltering)}
+                          </ToneBadge>
+                        ) : running ? (
+                          <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                        ) : (
+                          "-"
+                        )
+                      }
+                    />
+                  </>
                 )}
               </div>
-            </form>
+            )}
+            {!progress && running && (
+              <div className="flex items-center gap-2 px-4 py-1 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" />
+                <span>{t("Binding...")}</span>
+              </div>
+            )}
           </CardContent>
         </Card>
-
-        {(running || progress !== null || error !== "") && (
-          <Card size="sm">
-            <CardHeader className="border-b border-border/50">
-              <CardTitle>{t("Results")}</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 px-0 group-data-[size=sm]/card:px-0">
-              {error !== "" && (
-                <div className="px-4">
-                  <Alert variant="destructive">
-                    <AlertTriangle className="size-4" />
-                    <AlertDescription className="break-words text-destructive">
-                      {error}
-                    </AlertDescription>
-                  </Alert>
-                </div>
-              )}
-              {showStunRows && (
-                <div className="divide-y divide-border/50">
-                  <DataRow
-                    label={t("External address")}
-                    value={progress.externalAddr || "-"}
-                    mono
-                    ltr
-                  />
-                  <DataRow
-                    label={t("Latency")}
-                    value={progress.latencyMs > 0 ? `${progress.latencyMs} ms` : "-"}
-                    mono
-                    ltr
-                  />
-                  {progress.isFinal && !progress.natTypeSupported ? (
-                    <DataRow label={t("NAT type detection")} value={t("Not supported by server")} />
-                  ) : (
-                    <>
-                      <DataRow
-                        label={t("NAT mapping")}
-                        value={
-                          progress.natMapping > 0 ? (
-                            <ToneBadge tone={natMappingTone(progress.natMapping)}>
-                              {natMappingDescription(progress.natMapping)}
-                            </ToneBadge>
-                          ) : running ? (
-                            <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                          ) : (
-                            "-"
-                          )
-                        }
-                      />
-                      <DataRow
-                        label={t("NAT filtering")}
-                        value={
-                          progress.natFiltering > 0 ? (
-                            <ToneBadge tone={natFilteringTone(progress.natFiltering)}>
-                              {natFilteringDescription(progress.natFiltering)}
-                            </ToneBadge>
-                          ) : running ? (
-                            <Loader2 className="size-4 animate-spin text-muted-foreground" />
-                          ) : (
-                            "-"
-                          )
-                        }
-                      />
-                    </>
-                  )}
-                </div>
-              )}
-              {!progress && running && (
-                <div className="flex items-center gap-2 px-4 py-1 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  <span>{t("Binding...")}</span>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    </div>
+      )}
+    </ToolsPageLayout>
   );
 }

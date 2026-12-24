@@ -5,6 +5,7 @@ import { isTerminalCode, type StreamSnapshot } from "@/api/stream";
 import { useStreamOutage } from "@/app/hooks";
 import { useI18n } from "@/app/i18n";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { cn } from "@/lib/utils";
 import { EmptyState } from "./EmptyState";
 
 export interface StreamErrorBannerProps {
@@ -17,7 +18,7 @@ export function StreamErrorBanner({ error, className }: StreamErrorBannerProps) 
     return null;
   }
   return (
-    <Alert variant="destructive" className={className}>
+    <Alert variant="destructive" className={cn("shrink-0", className)}>
       <AlertTriangle className="size-4" />
       <AlertDescription className="break-words text-destructive">{error}</AlertDescription>
     </Alert>

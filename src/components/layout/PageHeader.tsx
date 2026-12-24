@@ -1,11 +1,9 @@
 import type { ReactNode } from "react";
-import { createPortal } from "react-dom";
 import { ArrowLeft, PanelLeft } from "lucide-react";
 
 import { useI18n } from "@/app/i18n";
 import { useSidebar } from "@/components/layout/SidebarContext";
 import { Button } from "@/components/ui/button";
-import { useViewport } from "@/hooks/useViewport";
 import { cn } from "@/lib/utils";
 
 export interface PageHeaderBack {
@@ -19,6 +17,7 @@ export interface PageHeaderProps {
   badge?: ReactNode;
   back?: PageHeaderBack;
   actions?: ReactNode;
+  hideSidebarToggle?: boolean;
   className?: string;
 }
 
@@ -28,30 +27,32 @@ export function PageHeader({
   badge,
   back,
   actions,
+  hideSidebarToggle = false,
   className,
 }: PageHeaderProps) {
   const { t } = useI18n();
-  const { isLandscapePhone } = useViewport();
   const {
     isOverlay,
     overlayOpen,
-    dockedHeader,
-    headerSlot,
     toggleOverlay,
     triggerRef,
     navBadgeDot,
   } = useSidebar();
 
-  const header = (
+  return (
     <header
       className={cn(
-        "flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-2 pb-1",
-        isLandscapePhone && "pb-0",
+        "flex shrink-0 flex-wrap items-start justify-between gap-2",
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        {isOverlay ? (
+      <div
+        className={cn(
+          "flex flex-1 items-start gap-2",
+          back ? "min-w-[min(100%,10.5rem)]" : "min-w-[min(100%,7.5rem)]",
+        )}
+      >
+        {!hideSidebarToggle && isOverlay ? (
           <Button
             ref={triggerRef}
             type="button"
@@ -84,9 +85,9 @@ export function PageHeader({
             <ArrowLeft className="size-4 rtl:rotate-180" />
           </Button>
         ) : null}
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="truncate text-2xl leading-8 font-semibold tracking-[-0.02em] text-foreground">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-h-9 items-center gap-2">
+            <h1 className="truncate text-xl leading-[26px] font-semibold tracking-[-0.015em] text-foreground sm:text-2xl sm:leading-8 sm:tracking-[-0.02em]">
               {title}
             </h1>
             {badge}
@@ -99,14 +100,10 @@ export function PageHeader({
         </div>
       </div>
       {actions ? (
-        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+        <div className="ms-auto flex min-h-9 shrink-0 items-center gap-2">
+          {actions}
+        </div>
       ) : null}
     </header>
   );
-
-  if (dockedHeader) {
-    return headerSlot ? createPortal(header, headerSlot) : null;
-  }
-
-  return header;
 }

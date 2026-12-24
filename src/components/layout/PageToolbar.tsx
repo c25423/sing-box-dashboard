@@ -21,7 +21,7 @@ export function PageToolbar({ start, end, className }: PageToolbarProps) {
   return (
     <div
       className={cn(
-        "flex shrink-0 gap-2",
+        "flex shrink-0 gap-x-2 gap-y-(--page-gap)",
         isPortraitMobile
           ? "flex-col"
           : "flex-row flex-wrap items-center justify-between",

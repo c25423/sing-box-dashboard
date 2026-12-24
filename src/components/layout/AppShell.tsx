@@ -60,11 +60,10 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const { t } = useI18n();
-  const { isLandscapePhone, isPortraitMobile, isMobile } = useViewport();
+  const { isMobile } = useViewport();
   const [pinned, setPinnedState] = useState<boolean>(loadSidebarPinned);
   const [openReason, setOpenReason] = useState<SidebarOpenReason | null>(null);
   const [serverMenuOpen, setServerMenuOpen] = useState(false);
-  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   const setPinned = useCallback((next: boolean) => {
@@ -246,12 +245,6 @@ export function AppShell({
     },
   );
 
-  const isFullHeightView =
-    route.page === "connections" ||
-    route.page === "logs" ||
-    route.page === "tools/tailscale/ssh";
-  const dockedHeader = isOverlay && !isFullHeightView;
-
   const hasTaildrop = started && capabilities.supports("taildrop");
   const navBadgeDot = useMemo(
     () => (hasTaildrop ? <TaildropNavDot /> : undefined),
@@ -261,24 +254,16 @@ export function AppShell({
     () => ({
       isOverlay,
       overlayOpen,
-      dockedHeader,
-      headerSlot,
       toggleOverlay,
       triggerRef,
       navBadgeDot,
     }),
-    [isOverlay, overlayOpen, dockedHeader, headerSlot, toggleOverlay, navBadgeDot],
+    [isOverlay, overlayOpen, toggleOverlay, navBadgeDot],
   );
-
-  const pagePxClass = isLandscapePhone
-    ? "[--page-px:0.75rem]"
-    : isPortraitMobile
-      ? "[--page-px:1rem]"
-      : "[--page-px:1.5rem]";
 
   return (
     <SidebarProvider value={sidebarContextValue}>
-      <div className={cn("flex h-(--app-height) w-full overflow-hidden bg-background text-foreground", pagePxClass)}>
+      <div className="flex h-(--app-height) w-full overflow-hidden bg-background text-foreground">
         <AppSidebar
           items={items}
           coreVersion={coreVersion}
@@ -297,48 +282,17 @@ export function AppShell({
           onClose={closeOverlay}
         />
 
-        <div
+        <main
           inert={overlayOpen && (isMobile || openReason === "click")}
           className={cn(
             "pt-safe flex min-w-0 flex-1 flex-col overflow-hidden",
-            isOverlay ? "pl-safe pr-safe" : "pr-safe rtl:pl-safe rtl:pr-0",
+            isOverlay
+              ? "[--page-safe-pl:var(--safe-area-inset-left)] [--page-safe-pr:var(--safe-area-inset-right)]"
+              : "[--page-safe-pl:0px] [--page-safe-pr:var(--safe-area-inset-right)] rtl:[--page-safe-pl:var(--safe-area-inset-left)] rtl:[--page-safe-pr:0px]",
           )}
         >
-          {isFullHeightView ? (
-            <main
-              className={cn(
-                "flex min-h-0 flex-1 flex-col overflow-hidden px-(--page-px) pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]",
-                isLandscapePhone ? "pt-2" : isPortraitMobile ? "pt-3" : "pt-5",
-              )}
-            >
-              {children}
-            </main>
-          ) : (
-            <>
-              {dockedHeader ? (
-                <div className="shrink-0 bg-background">
-                  <div
-                    ref={setHeaderSlot}
-                    className={cn(
-                      "mx-auto w-full max-w-4xl px-(--page-px)",
-                      isLandscapePhone ? "pt-2 pb-1" : isPortraitMobile ? "pt-3 pb-2" : "pt-5 pb-2",
-                    )}
-                  />
-                </div>
-              ) : null}
-              <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain">
-                <div
-                  className={cn(
-                    "mx-auto w-full max-w-4xl px-(--page-px) pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]",
-                    dockedHeader ? "pt-1" : "pt-6",
-                  )}
-                >
-                  {children}
-                </div>
-              </main>
-            </>
-          )}
-        </div>
+          {children}
+        </main>
 
         {reconnecting ? (
           <div

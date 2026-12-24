@@ -41,7 +41,7 @@ export function ServerSwitcher({
   const activeName = serverDisplayName(active);
 
   return (
-    <div className="p-2.5">
+    <div className="px-2.5 pt-2.5">
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger
           aria-label={`${t("Server")}: ${activeName}`}

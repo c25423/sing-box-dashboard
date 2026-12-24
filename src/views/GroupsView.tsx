@@ -6,10 +6,9 @@ import { useApi } from "@/app/context";
 import { showError } from "@/app/errorStore";
 import { useI18n } from "@/app/i18n";
 import { useLatestRef } from "@/app/useLatest";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout } from "@/components/layout/PageLayout";
 import { StreamStates } from "@/components/shared/StreamBanner";
 import type { Group, GroupItem } from "@/gen/daemon/started_service_pb";
-import { useViewport } from "@/hooks/useViewport";
 import { cn } from "@/lib/utils";
 import {
   buildGroupsSnapshot,
@@ -80,7 +79,6 @@ function setsEqual(left: ReadonlySet<string>, right: ReadonlySet<string>): boole
 export function GroupsView() {
   const api = useApi();
   const { t } = useI18n();
-  const { isLandscapePhone } = useViewport();
   const groups = useStream(api.groups);
 
   const [openGroup, setOpenGroup] = useState<string | null>(null);
@@ -431,9 +429,10 @@ export function GroupsView() {
   );
 
   return (
-    <div className={cn("flex w-full flex-col", isLandscapePhone ? "gap-2.5" : "gap-4")}>
-      <PageHeader title={t("Groups")} />
-
+    <PageLayout
+      title={t("Groups")}
+      bodyClassName="gap-(--page-gap)"
+    >
       <StreamStates
         snapshot={groups}
         loaded={groups.data.loaded}
@@ -447,7 +446,7 @@ export function GroupsView() {
           <div
             role="list"
             aria-label={t("Groups")}
-            className="flex flex-col gap-3 @lg/groups:grid @lg/groups:grid-cols-[minmax(0,1fr)_auto_auto] @lg/groups:gap-x-1.5"
+            className="flex flex-col gap-[min(0.75rem,var(--page-gap))] @lg/groups:grid @lg/groups:grid-cols-[minmax(0,1fr)_auto_auto] @lg/groups:gap-x-1.5"
           >
             {groupItems.map((group, index) => {
               const selectedTag = pendingSelection[group.tag]?.target ?? group.selected;
@@ -556,6 +555,6 @@ export function GroupsView() {
           </div>
         </div>
       )}
-    </div>
+    </PageLayout>
   );
 }

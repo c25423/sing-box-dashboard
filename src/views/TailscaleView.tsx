@@ -88,7 +88,7 @@ import {
   ToolDeviceRow,
   ToolListSurface,
   ToolSection,
-  ToolsPageHeader,
+  ToolsPageLayout,
   type SemanticTone,
 } from "./ToolsView";
 
@@ -180,15 +180,13 @@ export function TailscaleEndpointView(props: { tag: string }) {
     displayCanSSH && (loadSSHPrefs()[displayDetail.peer.stableID]?.remember ?? false);
 
   return (
-    <div className="flex w-full flex-col gap-6">
-      <ToolsPageHeader
-        title={
-          tailscale.data.endpoints.length > 1 && props.tag !== ""
-            ? t("Tailscale: {tag}", { tag: props.tag })
-            : "Tailscale"
-        }
-      />
-
+    <ToolsPageLayout
+      title={
+        tailscale.data.endpoints.length > 1 && props.tag !== ""
+          ? t("Tailscale: {tag}", { tag: props.tag })
+          : "Tailscale"
+      }
+    >
       <StreamStates
         snapshot={tailscale}
         loaded={tailscale.data.loaded}
@@ -198,7 +196,7 @@ export function TailscaleEndpointView(props: { tag: string }) {
       />
 
       {endpoint && (
-        <div className="flex flex-col gap-6">
+        <>
           <StatusSection
             endpoint={endpoint}
             hasExitNodes={exitNodeCandidates.length > 0}
@@ -219,7 +217,7 @@ export function TailscaleEndpointView(props: { tag: string }) {
               onSendFiles={taildrop.send}
             />
           )}
-        </div>
+        </>
       )}
 
       <DetailDialog
@@ -365,7 +363,7 @@ export function TailscaleEndpointView(props: { tag: string }) {
 
       {taildrop.element}
       {ssh.element}
-    </div>
+    </ToolsPageLayout>
   );
 }
 

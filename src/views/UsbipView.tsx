@@ -56,7 +56,7 @@ import {
   ToolDeviceRow,
   ToolListSurface,
   ToolSection,
-  ToolsPageHeader,
+  ToolsPageLayout,
   type SemanticTone,
 } from "./ToolsView";
 
@@ -104,12 +104,10 @@ export function UsbipView(props: { tag: string }) {
   const displayRow = useRetainedValue(selected);
 
   return (
-    <div className="flex w-full flex-col gap-6">
-      <ToolsPageHeader
-        title={title}
-        actions={server && provider.available ? <AddDeviceMenu provider={provider} /> : undefined}
-      />
-
+    <ToolsPageLayout
+      title={title}
+      actions={server && provider.available ? <AddDeviceMenu provider={provider} /> : undefined}
+    >
       <StreamStates
         snapshot={usbip}
         loaded={usbip.data.loaded}
@@ -118,11 +116,7 @@ export function UsbipView(props: { tag: string }) {
         emptyMessage={t("No usbip-server found")}
       />
 
-      {server && (
-        <div className="flex flex-col gap-6">
-          <DevicesSection provider={provider} rows={rows} onOpen={setDetailKey} />
-        </div>
-      )}
+      {server && <DevicesSection provider={provider} rows={rows} onOpen={setDetailKey} />}
 
       <DetailDialog
         open={selected !== null}
@@ -193,7 +187,7 @@ export function UsbipView(props: { tag: string }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </ToolsPageLayout>
   );
 }
 

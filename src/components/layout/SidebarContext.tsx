@@ -10,8 +10,6 @@ export function hasOpenModalDialog(): boolean {
 export interface SidebarContextValue {
   isOverlay: boolean;
   overlayOpen: boolean;
-  dockedHeader: boolean;
-  headerSlot: HTMLDivElement | null;
   toggleOverlay: () => void;
   triggerRef: RefObject<HTMLButtonElement | null>;
   navBadgeDot?: ReactNode;
@@ -22,8 +20,6 @@ const DEFAULT_TRIGGER_REF: RefObject<HTMLButtonElement | null> = { current: null
 const DEFAULT_SIDEBAR_CONTEXT: SidebarContextValue = {
   isOverlay: false,
   overlayOpen: false,
-  dockedHeader: false,
-  headerSlot: null,
   toggleOverlay: () => {},
   triggerRef: DEFAULT_TRIGGER_REF,
   navBadgeDot: undefined,

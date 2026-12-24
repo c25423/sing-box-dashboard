@@ -325,17 +325,17 @@ export function AppSidebar({
         className={
           isOverlay
             ? cn(
-                "pt-safe pb-safe pl-safe rtl:pl-0 rtl:pr-safe fixed inset-y-0 start-0 z-40 flex h-(--app-height) flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground outline-none select-none transition-transform duration-200 ease-out",
+                "pt-safe pb-(--page-fill-pb) pl-safe rtl:pl-0 rtl:pr-safe fixed inset-y-0 start-0 z-40 flex h-(--app-height) flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground outline-none select-none transition-transform duration-200 ease-out",
                 isMobile ? "w-[min(272px,82vw)]" : "w-60",
                 overlayOpen
                   ? "translate-x-0 pointer-events-auto shadow-lg"
                   : "-translate-x-full rtl:translate-x-full pointer-events-none shadow-none",
               )
-            : "pt-safe pb-safe pl-safe rtl:pl-0 rtl:pr-safe flex h-full w-60 shrink-0 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground select-none"
+            : "pt-safe pb-(--page-fill-pb) pl-safe rtl:pl-0 rtl:pr-safe flex h-full w-60 shrink-0 flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground select-none"
         }
       >
-        <div className="flex shrink-0 items-start justify-between gap-2 ps-5.5 pe-3 pt-4 pb-3">
-          <Brand version={coreVersion} showIcon={false} className="min-w-0 flex-1" />
+        <div className="flex shrink-0 items-start justify-between gap-2 ps-5.5 pe-2.5 pt-(--page-pt) pb-[calc(var(--page-gap)-0.25rem)]">
+          <Brand version={coreVersion} showIcon={false} className="h-9 min-w-0 flex-1" />
           {!isMobile && pinned ? (
             <Button
               type="button"
@@ -387,7 +387,7 @@ export function AppSidebar({
 
         <nav
           aria-label={t("Navigation")}
-          className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2.5 py-1"
+          className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-1"
         >
           {items.map((item) => {
             const IconComp = item.icon;
@@ -398,7 +398,7 @@ export function AppSidebar({
                 aria-current={item.active ? "page" : undefined}
                 onClick={() => handleNavClick(item.page)}
                 className={cn(
-                  "flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                  "flex h-9 w-full shrink-0 items-center gap-2.5 rounded-full px-3 text-start text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
                   item.active
                     ? "bg-sidebar-accent font-semibold text-sidebar-accent-foreground"
                     : "font-normal text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground",

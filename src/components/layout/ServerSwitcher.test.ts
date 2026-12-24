@@ -44,10 +44,10 @@ describe("ServerSwitcher SSR markup", () => {
     expect(renderSwitcher({ ...SAMPLE_SERVERS, activeId: "missing" })).toBe("");
   });
 
-  it("renders a borderless p-2.5 container with Option A pill trigger and bdi truncation", () => {
+  it("renders a borderless px-2.5 pt-2.5 container with Option A pill trigger and bdi truncation", () => {
     const html = renderSwitcher(SAMPLE_SERVERS);
 
-    expect(html.startsWith('<div class="p-2.5">')).toBe(true);
+    expect(html.startsWith('<div class="px-2.5 pt-2.5">')).toBe(true);
     expect(html).not.toMatch(/\bborder-t(?![\w-])/);
     expect(html).not.toContain("border-sidebar-border");
 

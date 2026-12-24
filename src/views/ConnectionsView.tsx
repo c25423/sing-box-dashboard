@@ -38,7 +38,7 @@ import { showError } from "@/app/errorStore";
 import { useTick } from "@/app/hooks";
 import { useI18n, type MessageKey, type Translate } from "@/app/i18n";
 import { useLatestRef } from "@/app/useLatest";
-import { PageHeader } from "@/components/layout/PageHeader";
+import { PageLayout } from "@/components/layout/PageLayout";
 import { PageToolbar } from "@/components/layout/PageToolbar";
 import { DATA_ROW_HEIGHT } from "@/components/layout/rowMetrics";
 import { SearchInput } from "@/components/shared/SearchInput";
@@ -355,7 +355,7 @@ export function createConnectionColumns(t: Translate): ColumnDef<PreparedConnect
 export function ConnectionsView() {
   const api = useApi();
   const { t } = useI18n();
-  const { isMobile, isLandscapePhone, isPortraitMobile } = useViewport();
+  const { isMobile, isPortraitMobile } = useViewport();
   const connections = useStream(api.connections);
 
   const [stateFilter, setStateFilter] = useState<ConnectionStateFilter>(loadConnectionStateFilter);
@@ -579,65 +579,59 @@ export function ConnectionsView() {
   const pauseDisabled = !frozen && (!connections.data.loaded || connections.phase === "error");
 
   return (
-    <div
-      className={cn(
-        "flex h-full min-h-0 w-full flex-1 flex-col",
-        isLandscapePhone ? "gap-2" : "gap-3",
-      )}
-    >
-      <PageHeader
-        title={t("Connections")}
-        actions={
-          <>
-            <Button
-              type="button"
-              variant={frozen ? "default" : "outline"}
-              disabled={pauseDisabled}
-              aria-pressed={frozen}
-              onClick={handleToggleFreeze}
+    <PageLayout
+      variant="fill"
+      title={t("Connections")}
+      actions={
+        <>
+          <Button
+            type="button"
+            variant={frozen ? "default" : "outline"}
+            disabled={pauseDisabled}
+            aria-pressed={frozen}
+            onClick={handleToggleFreeze}
+          >
+            {frozen ? <Play className="size-4" /> : <Pause className="size-4" />}
+            <span>{frozen ? t("Resume") : t("Pause")}</span>
+          </Button>
+
+          <AlertDialog>
+            <AlertDialogTrigger
+              disabled={!canCloseAll}
+              render={
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size={isMobile ? "icon" : "default"}
+                  disabled={!canCloseAll}
+                  aria-label={t("Close All")}
+                  title={t("Close All")}
+                />
+              }
             >
-              {frozen ? <Play className="size-4" /> : <Pause className="size-4" />}
-              <span>{frozen ? t("Resume") : t("Pause")}</span>
-            </Button>
-
-            <AlertDialog>
-              <AlertDialogTrigger
-                disabled={!canCloseAll}
-                render={
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    size={isMobile ? "icon" : "default"}
-                    disabled={!canCloseAll}
-                    aria-label={t("Close All")}
-                    title={t("Close All")}
-                  />
-                }
-              >
-                <X className="size-4" />
-                {!isMobile ? <span>{t("Close All")}</span> : null}
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>{t("Close all active connections?")}</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    {t("This will terminate all {count} active connections.", {
-                      count: liveCounts.active,
-                    })}
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogAction variant="destructive" onClick={handleCloseAll}>
-                    {t("Close All")}
-                  </AlertDialogAction>
-                  <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </>
-        }
-      />
-
+              <X className="size-4" />
+              {!isMobile ? <span>{t("Close All")}</span> : null}
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t("Close all active connections?")}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {t("This will terminate all {count} active connections.", {
+                    count: liveCounts.active,
+                  })}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogAction variant="destructive" onClick={handleCloseAll}>
+                  {t("Close All")}
+                </AlertDialogAction>
+                <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </>
+      }
+    >
       <PageToolbar
         start={
           <SearchInput
@@ -694,7 +688,7 @@ export function ConnectionsView() {
       connections.phase === "error" &&
       !connections.data.loaded &&
       !frozen ? (
-        <p className="px-1 text-center text-xs text-muted-foreground">
+        <p className="shrink-0 px-1 text-center text-xs text-muted-foreground">
           {t("Connection tracking requires the Clash API to be configured in the running instance.")}
         </p>
       ) : null}
@@ -719,7 +713,7 @@ export function ConnectionsView() {
         onClose={handleCloseDetail}
         onCloseConnection={handleCloseConnection}
       />
-    </div>
+    </PageLayout>
   );
 }
 
