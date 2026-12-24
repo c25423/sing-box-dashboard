@@ -183,17 +183,22 @@ export function SettingsView() {
       <PageHeader title={t("Settings")} />
 
       <div className="space-y-6">
-        <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
-          <SettingsNavRow
-            icon={<SlidersHorizontal className="size-4" />}
-            title={t("Preferences")}
-            onClick={() => navigate("settings/preferences")}
-          />
-          <SettingsNavRow
-            icon={<ServerIcon className="size-4" />}
-            title={t("Servers")}
-            onClick={() => navigate("settings/servers")}
-          />
+        <div className="space-y-2">
+          <h2 className="px-1 text-xs leading-4 font-semibold tracking-[0.06em] text-muted-foreground uppercase">
+            {t("General")}
+          </h2>
+          <div className="divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card">
+            <SettingsNavRow
+              icon={<SlidersHorizontal className="size-4" />}
+              title={t("Preferences")}
+              onClick={() => navigate("settings/preferences")}
+            />
+            <SettingsNavRow
+              icon={<ServerIcon className="size-4" />}
+              title={t("Servers")}
+              onClick={() => navigate("settings/servers")}
+            />
+          </div>
         </div>
 
         <div className="space-y-2">

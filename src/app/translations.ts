@@ -81,6 +81,7 @@ export const TRANSLATIONS = {
     "ru": "Это не API-сервис sing-box или указан неверный путь.",
   },
 
+  "General": { "zh-Hans": "通用", "zh-Hant": "一般", "fa": "عمومی", "ru": "Общие" },
   "Servers": { "zh-Hans": "服务器", "zh-Hant": "伺服器", "fa": "سرورها", "ru": "Серверы" },
   "No servers": { "zh-Hans": "无服务器", "zh-Hant": "無伺服器", "fa": "بدون سرور", "ru": "Нет серверов" },
   "Preferences": { "zh-Hans": "偏好", "zh-Hant": "偏好", "fa": "ترجیحات", "ru": "Параметры" },
