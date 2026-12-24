@@ -373,7 +373,6 @@ function ShellContent(props: ShellProps & { onRetry: () => void }) {
         coreVersion={serverInfo?.version ?? null}
         serversState={props.serversState}
         onServersChange={props.onServersChange}
-        connected={reachable}
         started={started}
         hasGroups={hasGroups}
         capabilities={capabilities}

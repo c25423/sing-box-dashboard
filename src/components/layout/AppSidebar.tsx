@@ -28,8 +28,6 @@ export interface AppSidebarProps {
   coreVersion?: string | null;
   serversState: ServersState;
   onServersChange: (state: ServersState) => void;
-  connected: boolean;
-  started: boolean;
   isMobile: boolean;
   pinned: boolean;
   isOverlay: boolean;
@@ -51,8 +49,6 @@ export function AppSidebar({
   coreVersion,
   serversState,
   onServersChange,
-  connected,
-  started,
   isMobile,
   pinned,
   isOverlay,
@@ -423,8 +419,6 @@ export function AppSidebar({
           <ServerSwitcher
             serversState={serversState}
             onServersChange={onServersChange}
-            connected={connected}
-            started={started}
             open={serverMenuOpen}
             onOpenChange={onServerMenuOpenChange}
             onAction={handleServerAction}

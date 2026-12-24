@@ -1,118 +1,31 @@
-import { Check, ChevronsUpDown, Settings } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
 
 import { serverDisplayName, type ServersState } from "@/api/config";
-import { formatDateTime, formatUptime } from "@/api/format";
-import { navigate, runWithNavigationGuard, useApi } from "@/app/context";
-import { useTick } from "@/app/hooks";
+import { navigate, runWithNavigationGuard } from "@/app/context";
 import { useI18n } from "@/app/i18n";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cn } from "@/lib/utils";
 
 const MENU_COLLISION_PADDING = { top: 12, bottom: 12, left: 8, right: 8 } as const;
 
 export interface ServerSwitcherProps {
   serversState: ServersState;
   onServersChange: (state: ServersState) => void;
-  connected: boolean;
-  started: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   onAction?: () => void;
 }
 
-function StatusDot({ connected }: { connected: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className={cn(
-        "size-1.5 shrink-0 rounded-full transition-colors",
-        connected ? "bg-status-good" : "bg-muted-foreground/40",
-      )}
-    />
-  );
-}
-
-function ServerConnectionStatus({ connected }: { connected: boolean }) {
-  const { t } = useI18n();
-  return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
-      <StatusDot connected={connected} />
-      <span className="truncate">{connected ? t("Connected") : t("Reconnecting...")}</span>
-    </span>
-  );
-}
-
-type UptimeState =
-  | { status: "pending" }
-  | { status: "ready"; startedAt: number }
-  | { status: "unavailable" };
-
-function ServerUptime() {
-  const api = useApi();
-  const { t, language } = useI18n();
-  const [state, setState] = useState<UptimeState>({ status: "pending" });
-  const now = useTick(1000, state.status === "ready");
-
-  useEffect(() => {
-    const controller = new AbortController();
-    api.getStartedAt(controller.signal).then(
-      (startedAt) => {
-        if (!controller.signal.aborted) {
-          setState(
-            Number.isFinite(startedAt) && startedAt > 0
-              ? { status: "ready", startedAt }
-              : { status: "unavailable" },
-          );
-        }
-      },
-      () => {
-        if (!controller.signal.aborted) {
-          setState({ status: "unavailable" });
-        }
-      },
-    );
-    return () => {
-      controller.abort();
-    };
-  }, [api]);
-
-  if (state.status === "pending") {
-    return (
-      <span className="inline-flex h-4 items-center">
-        <StatusDot connected />
-      </span>
-    );
-  }
-
-  if (state.status === "unavailable") {
-    return <ServerConnectionStatus connected />;
-  }
-
-  return (
-    <span
-      className="inline-flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-muted-foreground"
-      title={`${t("Uptime")} — ${formatDateTime(state.startedAt, language)}`}
-    >
-      <StatusDot connected />
-      <span className="tabular-mono truncate" dir="ltr">
-        {formatUptime(state.startedAt, now)}
-      </span>
-    </span>
-  );
-}
-
 export function ServerSwitcher({
   serversState,
   onServersChange,
-  connected,
-  started,
   open,
   onOpenChange,
   onAction,
@@ -128,68 +41,57 @@ export function ServerSwitcher({
   const activeName = serverDisplayName(active);
 
   return (
-    <div className="border-t border-sidebar-border p-2.5">
+    <div className="p-2.5">
       <DropdownMenu open={open} onOpenChange={onOpenChange}>
         <DropdownMenuTrigger
-          render={
-            <button
-              type="button"
-              className="flex w-full items-center gap-2.5 rounded-2xl px-3 py-2 text-start transition-colors outline-none hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring data-popup-open:bg-sidebar-accent"
-            />
-          }
+          aria-label={`${t("Server")}: ${activeName}`}
+          title={activeName}
+          className="flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-full border border-transparent bg-input/50 px-3.5 py-1.5 text-sm leading-5 font-normal whitespace-nowrap text-sidebar-foreground transition-[color,background-color,box-shadow,border-color] outline-none select-none hover:bg-input/80 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/30 data-popup-open:bg-input/80 dark:bg-input/80 dark:hover:bg-input dark:data-popup-open:bg-input [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
         >
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <span className="truncate text-sm font-semibold text-sidebar-foreground">
-              {activeName}
-            </span>
-            {connected && started ? (
-              <ServerUptime key={active.id} />
-            ) : (
-              <ServerConnectionStatus connected={connected} />
-            )}
-          </div>
-          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+          <bdi className="block min-w-0 flex-auto truncate text-left rtl:text-right">
+            {activeName}
+          </bdi>
+          <ChevronDown className="size-4 text-muted-foreground" aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           side="top"
           align="start"
-          sideOffset={8}
+          sideOffset={6}
           collisionPadding={MENU_COLLISION_PADDING}
-          className="w-(--anchor-width) min-w-0"
+          className="flex w-(--anchor-width) min-w-0 flex-col overflow-hidden p-0"
         >
-          {servers.map((server) => {
-            const isActive = server.id === activeId;
-            return (
-              <DropdownMenuItem
-                key={server.id}
-                onClick={() => {
-                  if (!isActive) {
-                    runWithNavigationGuard(() => {
-                      onServersChange({ ...serversState, activeId: server.id });
-                    });
-                  }
-                  onAction?.();
-                }}
-              >
-                <span className="flex size-4 shrink-0 items-center justify-center">
-                  {isActive ? <Check className="size-3.5 text-primary" /> : null}
-                </span>
-                <span className={cn("min-w-0 flex-1 truncate", isActive && "font-semibold")}>
-                  {serverDisplayName(server)}
-                </span>
-              </DropdownMenuItem>
-            );
-          })}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onClick={() => {
-              navigate("settings/servers");
-              onAction?.();
-            }}
-          >
-            <Settings className="size-4 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{t("Manage servers...")}</span>
-          </DropdownMenuItem>
+          <div className="min-h-0 flex-auto overflow-x-hidden overflow-y-auto overscroll-y-contain scroll-py-1 p-1">
+            <DropdownMenuRadioGroup
+              aria-label={t("Servers")}
+              value={active.id}
+              onValueChange={(nextId: unknown) => {
+                if (typeof nextId === "string" && nextId !== active.id) {
+                  runWithNavigationGuard(() => {
+                    onServersChange({ ...serversState, activeId: nextId });
+                  });
+                }
+                onAction?.();
+              }}
+            >
+              {servers.map((server) => (
+                <DropdownMenuRadioItem key={server.id} value={server.id} closeOnClick>
+                  <bdi className="block min-w-0 truncate">{serverDisplayName(server)}</bdi>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </div>
+          <DropdownMenuSeparator className="mx-0 my-0 shrink-0" />
+          <div className="shrink-0 p-1">
+            <DropdownMenuItem
+              className="text-muted-foreground"
+              onClick={() => {
+                navigate("settings/servers");
+                onAction?.();
+              }}
+            >
+              <span className="min-w-0 flex-1 truncate">{t("Manage")}</span>
+            </DropdownMenuItem>
+          </div>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

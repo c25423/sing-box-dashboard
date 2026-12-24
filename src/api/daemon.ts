@@ -586,13 +586,6 @@ export class DaemonApi {
     }
   }
 
-  async getStartedAt(signal?: AbortSignal): Promise<number> {
-    const response = await this.withUnarySignal(signal, (combined) =>
-      this.client.getStartedAt({}, { signal: combined }),
-    );
-    return Number(response.startedAt);
-  }
-
   async getDeprecatedWarnings(signal?: AbortSignal): Promise<DeprecatedWarning[]> {
     const response = await this.withUnarySignal(signal, (combined) =>
       this.client.getDeprecatedWarnings({}, { signal: combined }),

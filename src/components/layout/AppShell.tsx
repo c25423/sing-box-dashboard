@@ -41,7 +41,6 @@ export interface AppShellProps {
   coreVersion?: string | null;
   serversState: ServersState;
   onServersChange: (state: ServersState) => void;
-  connected: boolean;
   started: boolean;
   hasGroups: boolean;
   capabilities: ServerCapabilities;
@@ -54,7 +53,6 @@ export function AppShell({
   coreVersion,
   serversState,
   onServersChange,
-  connected,
   started,
   hasGroups,
   capabilities,
@@ -286,8 +284,6 @@ export function AppShell({
           coreVersion={coreVersion}
           serversState={serversState}
           onServersChange={onServersChange}
-          connected={connected}
-          started={started}
           isMobile={isMobile}
           pinned={pinned}
           isOverlay={isOverlay}

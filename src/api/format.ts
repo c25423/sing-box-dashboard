@@ -117,18 +117,6 @@ export function formatDurationMs(durationMs: number): string {
   return `${hours}h ${minutes % 60}m`;
 }
 
-export function formatUptime(startedAtMs: number, nowMs: number): string {
-  let totalSeconds = Math.max(0, Math.floor((nowMs - startedAtMs) / 1000));
-  const hours = Math.floor(totalSeconds / 3600);
-  totalSeconds -= hours * 3600;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds - minutes * 60;
-  if (hours > 0) {
-    return `${hours}:${pad2(minutes)}:${pad2(seconds)}`;
-  }
-  return `${minutes}:${pad2(seconds)}`;
-}
-
 export function formatClockTime(timestampMs: number): string {
   const date = new Date(timestampMs);
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;

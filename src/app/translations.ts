@@ -23,7 +23,7 @@ export const TRANSLATIONS = {
   "Auto-collapse sidebar": { "zh-Hans": "自动折叠侧边栏", "zh-Hant": "自動折疊側邊欄", "fa": "جمع‌شدن خودکار نوار کناری", "ru": "Автоматически сворачивать боковую панель" },
   "Navigation": { "zh-Hans": "导航", "zh-Hant": "導航", "fa": "ناوبری", "ru": "Навигация" },
   "Pause": { "zh-Hans": "暂停", "zh-Hant": "暫停", "fa": "توقف موقت", "ru": "Пауза" },
-  "Manage servers...": { "zh-Hans": "管理服务器...", "zh-Hant": "管理伺服器...", "fa": "مدیریت سرورها...", "ru": "Управление серверами..." },
+  "Manage": { "zh-Hans": "管理", "zh-Hant": "管理", "fa": "مدیریت", "ru": "Управление" },
 
   "Deprecated Warning": { "zh-Hans": "弃用警告", "zh-Hant": "棄用警告", "fa": "هشدارهای منسوخ‌شدن", "ru": "Предупреждение об устаревании" },
   "Ok": { "zh-Hans": "好", "zh-Hant": "好", "fa": "باشه", "ru": "ОК" },
@@ -111,7 +111,6 @@ export const TRANSLATIONS = {
   "Upload": { "zh-Hans": "上传", "zh-Hant": "上傳", "fa": "آپلود", "ru": "Отправка" },
   "Download": { "zh-Hans": "下载", "zh-Hant": "下載", "fa": "دانلود", "ru": "Загрузка" },
   "Status": { "zh-Hans": "状态", "zh-Hant": "狀態", "fa": "وضعیت", "ru": "Состояние" },
-  "Uptime": { "zh-Hans": "运行时间", "zh-Hant": "運行時間", "fa": "مدت اجرا", "ru": "Время работы" },
   "Memory": { "zh-Hans": "内存", "zh-Hant": "內存", "fa": "حافظه", "ru": "Память" },
   "Goroutines": { "zh-Hans": "Goroutines", "zh-Hant": "Goroutines", "fa": "Goroutines", "ru": "Goroutines" },
   "Inbound": { "zh-Hans": "入站", "zh-Hant": "入站", "fa": "ورودی", "ru": "Входящий" },
