@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath, URL } from "node:url";
 
 import tailwindcss from "@tailwindcss/vite";
@@ -5,22 +7,127 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+const EMOJI_FAMILY_FALLBACK_CODEPOINT = 0x1f46a;
+const ASCII_SPACE_CODEPOINT = 0x20;
+const UNICODE_RANGE_TOKEN_RE = /^U\+([0-9a-f]+)(?:-([0-9a-f]+))?$/i;
+
+function formatHexCodepoint(codepoint: number): string {
+  return codepoint.toString(16).toUpperCase().padStart(4, "0");
+}
+
+function loadDefaultEmojiUnicodeMap(): Record<string, string> {
+  const require = createRequire(import.meta.url);
+  const unicodeMapPath = require.resolve("@fontsource/noto-color-emoji/unicode.json");
+  return JSON.parse(readFileSync(unicodeMapPath, "utf8")) as Record<string, string>;
+}
+
 /**
- * Strip legacy `.woff` fallbacks from `@fontsource/noto-color-emoji` so Vite
- * only emits modern `.woff2` emoji subsets (~7.3 MB smaller build output).
+ * Build a coalesced CSS `unicode-range` descriptor from `@fontsource/noto-color-emoji`
+ * subset ranges, ensuring `U+1F46A` is included and ASCII space (`U+0020`) is excluded.
  */
-function stripLegacyEmojiWoff(): Plugin {
+export function buildEmojiUnicodeRange(unicodeMap?: Record<string, string>): string {
+  const source = unicodeMap ?? loadDefaultEmojiUnicodeMap();
+  const codepoints = new Set<number>();
+
+  for (const [subset, rangeList] of Object.entries(source)) {
+    for (const rawToken of rangeList.split(",")) {
+      const token = rawToken.trim();
+      const match = UNICODE_RANGE_TOKEN_RE.exec(token);
+      if (!match) {
+        throw new Error(
+          `Invalid Unicode range token ${JSON.stringify(token)} in subset ${subset}`,
+        );
+      }
+      const start = Number.parseInt(match[1], 16);
+      const end = match[2] ? Number.parseInt(match[2], 16) : start;
+      if (start > end || end > 0x10ffff) {
+        throw new Error(
+          `Invalid Unicode range bounds ${JSON.stringify(token)} in subset ${subset}`,
+        );
+      }
+      for (let cp = start; cp <= end; cp++) {
+        codepoints.add(cp);
+      }
+    }
+  }
+
+  // `U+1F46A` (👪) is present in the full font cmap but omitted from unicode.json.
+  codepoints.add(EMOJI_FAMILY_FALLBACK_CODEPOINT);
+  // `U+0020` is mapped in the full font cmap with emoji-width advance and is
+  // probed by `document.fonts.load` default sample `" "`.
+  codepoints.delete(ASCII_SPACE_CODEPOINT);
+
+  const sorted = Array.from(codepoints).sort((a, b) => a - b);
+  if (sorted.length === 0) {
+    return "";
+  }
+
+  const ranges: string[] = [];
+  const pushRange = (start: number, end: number) => {
+    ranges.push(
+      start === end
+        ? `U+${formatHexCodepoint(start)}`
+        : `U+${formatHexCodepoint(start)}-${formatHexCodepoint(end)}`,
+    );
+  };
+
+  let rangeStart = sorted[0];
+  let rangeEnd = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    const cp = sorted[i];
+    if (cp === rangeEnd + 1) {
+      rangeEnd = cp;
+      continue;
+    }
+    pushRange(rangeStart, rangeEnd);
+    rangeStart = cp;
+    rangeEnd = cp;
+  }
+  pushRange(rangeStart, rangeEnd);
+
+  return ranges.join(",");
+}
+
+/**
+ * Strip legacy `.woff` fallbacks and inject `unicode-range` into matching
+ * `noto-color-emoji` `@font-face` blocks that do not already declare one.
+ */
+export function transformEmojiFontCss(code: string, unicodeRange: string): string {
+  const withoutLegacyWoff = code.replace(
+    /,\s*url\([^)]*noto-color-emoji[^)]*\.woff['"]?\)\s*format\(['"]woff['"]\)/g,
+    "",
+  );
+  return withoutLegacyWoff.replace(
+    /@font-face\s*\{([^}]*)\}/gi,
+    (block, body: string) => {
+      if (!body.includes("noto-color-emoji") || /\bunicode-range\s*:/i.test(body)) {
+        return block;
+      }
+      const trimmed = body.trimEnd();
+      const separator = trimmed.length > 0 && !trimmed.endsWith(";") ? ";" : "";
+      return `@font-face {${trimmed}${separator}\n  unicode-range: ${unicodeRange};\n}`;
+    },
+  );
+}
+
+/**
+ * Strip legacy `.woff` fallbacks from `@fontsource/noto-color-emoji` and
+ * inject a strict `unicode-range` so emoji-free views avoid downloading the
+ * 5.5 MB `.woff2` font.
+ */
+function optimizeEmojiFont(): Plugin {
+  let cachedUnicodeRange: string | undefined;
+
   return {
-    name: "strip-legacy-emoji-woff",
+    name: "optimize-emoji-font",
     enforce: "pre",
     transform(code, id) {
       if (!id.split("?")[0].endsWith(".css") || !code.includes("noto-color-emoji")) {
         return null;
       }
-      const next = code.replace(
-        /,\s*url\([^)]*noto-color-emoji[^)]*\.woff['"]?\)\s*format\(['"]woff['"]\)/g,
-        "",
-      );
+      cachedUnicodeRange ??= buildEmojiUnicodeRange();
+      const next = transformEmojiFontCss(code, cachedUnicodeRange);
       return next === code ? null : { code: next, map: null };
     },
   };
@@ -36,7 +143,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
-    stripLegacyEmojiWoff(),
+    optimizeEmojiFont(),
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: "script-defer",
@@ -72,7 +179,7 @@ export default defineConfig({
             options: {
               cacheName: "emoji-fonts",
               expiration: {
-                maxEntries: 20,
+                maxEntries: 2,
                 maxAgeSeconds: 60 * 60 * 24 * 365,
               },
               cacheableResponse: {

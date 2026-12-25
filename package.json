@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "generate": "buf generate && node scripts/gen-terminal-themes.mjs",
     "generate:dev": "cp ../sing-box/daemon/started_service.proto proto/daemon/started_service.proto && buf generate",
-    "lint": "eslint src eslint.config.js vite.config.ts",
+    "lint": "eslint src eslint.config.js vite.config.ts vite.config.test.ts",
     "lint:css": "stylelint \"src/**/*.css\"",
     "test": "vitest run"
   },

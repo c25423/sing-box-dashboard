@@ -1,5 +1,7 @@
 import "rune-ui-font/sarasa-mono-sc.css";
-import "@fontsource/noto-color-emoji";
+// Use the single hybrid COLRv1 + SVG font entry instead of the default split
+// subsets, which only contain OpenType SVG tables and render blank on Android/Chromium.
+import "@fontsource/noto-color-emoji/emoji.css";
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
