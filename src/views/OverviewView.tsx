@@ -12,6 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import type { StatusData } from "@/api/daemon";
 import { formatBytes, formatMemoryBytes } from "@/api/format";
 import { useStream } from "@/api/stream";
 import { navigate, useApi } from "@/app/context";
@@ -63,6 +64,18 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ServiceStatus_Type } from "@/gen/daemon/started_service_pb";
 import { cn } from "@/lib/utils";
+
+export const OVERVIEW_GRID_CLASS =
+  "grid grid-cols-1 gap-(--page-gap) @[38rem]/overview:grid-cols-2";
+export const OVERVIEW_WIDE_CARD_CLASS = "@[38rem]/overview:col-span-2";
+
+export interface OverviewCardsGridProps {
+  config: DashboardCardsConfig;
+  statusData: StatusData;
+  modeList: string[];
+  currentMode: string;
+  onModeChange: (mode: string) => void;
+}
 
 const CARD_ICONS: Record<DashboardCardIcon, LucideIcon> = {
   upload: ArrowUp,
@@ -171,16 +184,16 @@ function CardTitleLabel({
   );
 }
 
-function OverviewCards({ config }: { config: DashboardCardsConfig }) {
-  const api = useApi();
+export function OverviewCardsGrid({
+  config,
+  statusData,
+  modeList,
+  currentMode,
+  onModeChange,
+}: OverviewCardsGridProps) {
   const { t } = useI18n();
-  const status = useStream(api.status);
-  const clashMode = useStream(api.clashMode);
-  const [currentMode, setPendingMode] = usePendingValue(clashMode.data.currentMode);
-
-  const current = status.data.current;
+  const current = statusData.current;
   const trafficAvailable = current?.trafficAvailable ?? false;
-  const modeList = clashMode.data.modeList;
 
   const isCardVisible = (card: string) => {
     if (card === "clashMode") {
@@ -193,7 +206,7 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
     switch (card) {
       case "uploadTraffic":
         return (
-          <Card key={card} size="sm" className={cn(wide && "sm:col-span-2")}>
+          <Card key={card} size="sm" className={cn(wide && OVERVIEW_WIDE_CARD_CLASS)}>
             <CardHeader>
               <CardTitleLabel icon={ArrowUp} title={t("Upload")} />
             </CardHeader>
@@ -209,14 +222,14 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
                   {trafficAvailable ? formatBytes(Number(current?.uplinkTotal ?? 0)) : "..."}
                 </span>
               </div>
-              <Sparkline data={status.data.uplinkHistory} />
+              <Sparkline data={statusData.uplinkHistory} />
             </CardContent>
           </Card>
         );
 
       case "downloadTraffic":
         return (
-          <Card key={card} size="sm" className={cn(wide && "sm:col-span-2")}>
+          <Card key={card} size="sm" className={cn(wide && OVERVIEW_WIDE_CARD_CLASS)}>
             <CardHeader>
               <CardTitleLabel icon={ArrowDown} title={t("Download")} />
             </CardHeader>
@@ -232,14 +245,14 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
                   {trafficAvailable ? formatBytes(Number(current?.downlinkTotal ?? 0)) : "..."}
                 </span>
               </div>
-              <Sparkline data={status.data.downlinkHistory} />
+              <Sparkline data={statusData.downlinkHistory} />
             </CardContent>
           </Card>
         );
 
       case "status":
         return (
-          <Card key={card} size="sm" className={cn(wide && "sm:col-span-2")}>
+          <Card key={card} size="sm" className={cn(wide && OVERVIEW_WIDE_CARD_CLASS)}>
             <CardHeader>
               <CardTitleLabel icon={Activity} title={t("Status")} />
             </CardHeader>
@@ -266,8 +279,8 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
               navigate("connections");
             }}
             className={cn(
-              "group block rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/30",
-              wide && "sm:col-span-2",
+              "group block min-w-0 rounded-3xl outline-none focus-visible:ring-3 focus-visible:ring-ring/30",
+              wide && OVERVIEW_WIDE_CARD_CLASS,
             )}
           >
             <Card
@@ -302,7 +315,7 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
           return null;
         }
         return (
-          <Card key={card} size="sm" className="sm:col-span-2">
+          <Card key={card} size="sm" className={OVERVIEW_WIDE_CARD_CLASS}>
             <CardHeader>
               <CardTitleLabel icon={Route} title={t("Clash Mode")} />
             </CardHeader>
@@ -311,13 +324,7 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
                 modes={modeList}
                 value={currentMode}
                 label={t("Clash Mode")}
-                onChange={(mode) => {
-                  setPendingMode(mode);
-                  api.setClashMode(mode).catch((error: unknown) => {
-                    setPendingMode(null);
-                    showError(error);
-                  });
-                }}
+                onChange={onModeChange}
               />
             </CardContent>
           </Card>
@@ -336,11 +343,36 @@ function OverviewCards({ config }: { config: DashboardCardsConfig }) {
   );
 
   return (
-    <>
-      <StreamBanner snapshot={status} />
-      <div className="grid grid-cols-1 gap-(--page-gap) sm:grid-cols-2">
+    <div className="@container/overview w-full">
+      <div className={OVERVIEW_GRID_CLASS}>
         {visibleCards.map((card) => renderCard(card, wideCards.has(card)))}
       </div>
+    </div>
+  );
+}
+
+function OverviewCards({ config }: { config: DashboardCardsConfig }) {
+  const api = useApi();
+  const status = useStream(api.status);
+  const clashMode = useStream(api.clashMode);
+  const [currentMode, setPendingMode] = usePendingValue(clashMode.data.currentMode);
+
+  return (
+    <>
+      <StreamBanner snapshot={status} />
+      <OverviewCardsGrid
+        config={config}
+        statusData={status.data}
+        modeList={clashMode.data.modeList}
+        currentMode={currentMode}
+        onModeChange={(mode) => {
+          setPendingMode(mode);
+          api.setClashMode(mode).catch((error: unknown) => {
+            setPendingMode(null);
+            showError(error);
+          });
+        }}
+      />
     </>
   );
 }
@@ -421,7 +453,7 @@ function ClashModeSelector({
 
       {fits ? (
         <Tabs value={value} onValueChange={onChange}>
-          <TabsList aria-label={label} className="w-full sm:w-fit">
+          <TabsList aria-label={label} className="w-full @[38rem]/overview:w-fit">
             {modes.map((mode) => (
               <TabsTrigger key={mode} value={mode} className="min-w-20">
                 {mode}
