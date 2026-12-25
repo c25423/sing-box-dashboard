@@ -20,7 +20,95 @@ import {
   type PendingUrlTest,
 } from "./groups/groupUrlTest";
 import { OutboundSelect } from "./groups/OutboundSelect";
-import { selectWidestSizerTags } from "./groups/outboundSelectModel";
+
+export const GROUPS_GRID_CLASS =
+  "grid grid-cols-1 gap-(--page-gap) @[38rem]/groups:grid-cols-2";
+
+export interface GroupCardProps {
+  group: Group;
+  selectedTag: string;
+  isSelectionPending: boolean;
+  isOpen: boolean;
+  isGroupTesting: boolean;
+  urlTestDisabled: boolean;
+  testingTags: ReadonlySet<string>;
+  failedTags: ReadonlySet<string>;
+  onOpenChange: (open: boolean) => void;
+  onTestAll: () => void;
+  onTestTag: (tag: string) => void;
+  onSelectItem: (item: GroupItem) => void;
+}
+
+export function GroupCard({
+  group,
+  selectedTag,
+  isSelectionPending,
+  isOpen,
+  isGroupTesting,
+  urlTestDisabled,
+  testingTags,
+  failedTags,
+  onOpenChange,
+  onTestAll,
+  onTestTag,
+  onSelectItem,
+}: GroupCardProps) {
+  const { t } = useI18n();
+  const testAllDisabled = isGroupTesting || urlTestDisabled || group.items.length === 0;
+
+  return (
+    <div
+      role="listitem"
+      className="flex min-w-0 flex-col gap-2.5 rounded-3xl border border-border bg-card px-3.5 py-3 text-card-foreground"
+    >
+      <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center">
+          <span
+            className="min-w-0 truncate text-sm leading-5 font-normal text-foreground"
+            dir="auto"
+            title={group.tag}
+          >
+            {group.tag}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          data-slot="group-test-all-btn"
+          disabled={testAllDisabled}
+          aria-busy={isGroupTesting || undefined}
+          aria-label={`${t("Test all")}: ${group.tag}`}
+          title={t("Test all")}
+          onClick={onTestAll}
+          className={cn(
+            "relative inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-input/50 text-muted-foreground transition-colors outline-none hover:bg-input/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none coarse:after:absolute coarse:after:-inset-1.5 coarse:after:content-[''] dark:bg-input/80 dark:hover:bg-input",
+            testAllDisabled && !isGroupTesting && "opacity-50",
+          )}
+        >
+          {isGroupTesting ? (
+            <Loader2 className="size-4 animate-spin text-foreground" aria-hidden="true" />
+          ) : (
+            <Zap className="size-4" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+
+      <OutboundSelect
+        group={group}
+        selectedTag={selectedTag}
+        isSelectionPending={isSelectionPending}
+        isOpen={isOpen}
+        testingGroup={isGroupTesting}
+        urlTestDisabled={urlTestDisabled}
+        testingTags={testingTags}
+        failedTags={failedTags}
+        onOpenChange={onOpenChange}
+        onTestTag={onTestTag}
+        onSelectItem={onSelectItem}
+      />
+    </div>
+  );
+}
 
 const PENDING_SELECTION_SETTLE_MS = 3000;
 
@@ -108,8 +196,6 @@ export function GroupsView() {
     () => new Map(groupItems.map((group) => [group.tag, group])),
     [groupItems],
   );
-
-  const sizerTags = useMemo(() => selectWidestSizerTags(groupItems), [groupItems]);
 
   const groupRowKeys = useMemo(() => {
     const seen = new Map<string, number>();
@@ -446,7 +532,7 @@ export function GroupsView() {
           <div
             role="list"
             aria-label={t("Groups")}
-            className="flex flex-col gap-[min(0.75rem,var(--page-gap))] @lg/groups:grid @lg/groups:grid-cols-[minmax(0,1fr)_auto_auto] @lg/groups:gap-x-1.5"
+            className={GROUPS_GRID_CLASS}
           >
             {groupItems.map((group, index) => {
               const selectedTag = pendingSelection[group.tag]?.target ?? group.selected;
@@ -454,102 +540,33 @@ export function GroupsView() {
               const isOpen =
                 openGroup === group.tag && groups.phase === "active" && group.items.length > 0;
               const isGroupTesting = testingTags.has(group.tag);
-              const testAllDisabled =
-                isGroupTesting || urlTestDisabled || group.items.length === 0;
 
               return (
-                <div
+                <GroupCard
                   key={groupRowKeys[index]}
-                  role="listitem"
-                  className="grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto] items-center gap-x-2.5 gap-y-2.5 rounded-3xl border border-border bg-card px-3.5 py-3 text-card-foreground @lg/groups:col-span-3 @lg/groups:grid-cols-subgrid @lg/groups:grid-rows-1 @lg/groups:gap-x-1.5 @lg/groups:gap-y-0 @lg/groups:ps-4 @lg/groups:pe-3"
-                >
-                  <div className="col-start-1 row-start-1 flex min-w-0 items-center @lg/groups:pe-3">
-                    <span
-                      className="min-w-0 truncate text-sm leading-5 font-normal text-foreground"
-                      dir="auto"
-                      title={group.tag}
-                    >
-                      {group.tag}
-                    </span>
-                  </div>
-
-                  <div className="col-span-2 row-start-2 grid w-full min-w-0 grid-cols-[minmax(0,1fr)] items-center @lg/groups:col-span-1 @lg/groups:col-start-2 @lg/groups:row-start-1 @lg/groups:min-w-[clamp(240px,42cqi,360px)] @lg/groups:max-w-[min(480px,56cqi)]">
-                    {index === 0 && sizerTags.length > 0 && (
-                      <div
-                        aria-hidden="true"
-                        className="col-start-1 row-start-1 pointer-events-none invisible hidden h-0 overflow-hidden select-none @lg/groups:block"
-                      >
-                        {sizerTags.map((tag) => (
-                          <div
-                            key={tag}
-                            className="flex w-max items-center gap-2 border border-transparent px-3.5 text-sm leading-5 font-normal"
-                          >
-                            <span className="pe-px whitespace-nowrap" dir="auto">
-                              {tag}
-                            </span>
-                            <span className="inline-grid shrink-0 items-center px-2 text-xs leading-4 font-normal">
-                              <span
-                                className="col-start-1 row-start-1 tabular-mono whitespace-nowrap"
-                                dir="ltr"
-                              >
-                                9999ms
-                              </span>
-                              <span className="col-start-1 row-start-1 whitespace-nowrap">
-                                {t("Offline")}
-                              </span>
-                            </span>
-                            <span className="size-4 shrink-0" />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <div className="col-start-1 row-start-1 min-w-0">
-                      <OutboundSelect
-                        group={group}
-                        selectedTag={selectedTag}
-                        isSelectionPending={isSelectionPending}
-                        isOpen={isOpen}
-                        testingGroup={isGroupTesting}
-                        urlTestDisabled={urlTestDisabled}
-                        testingTags={testingTags}
-                        failedTags={failedTags}
-                        onOpenChange={(open) =>
-                          setOpenGroup((prev) =>
-                            open
-                              ? groups.phase === "active"
-                                ? group.tag
-                                : null
-                              : prev === group.tag
-                                ? null
-                                : prev,
-                          )
-                        }
-                        onTestTag={(tag) => runURLTest(tag)}
-                        onSelectItem={(item) => handleSelectItem(group, item)}
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    data-slot="group-test-all-btn"
-                    disabled={testAllDisabled}
-                    aria-busy={isGroupTesting || undefined}
-                    aria-label={`${t("Test all")}: ${group.tag}`}
-                    title={t("Test all")}
-                    onClick={() => runURLTest(group.tag)}
-                    className={cn(
-                      "relative col-start-2 row-start-1 inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-input/50 text-muted-foreground transition-colors outline-none after:absolute after:-inset-1.5 after:content-[''] hover:bg-input/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 disabled:pointer-events-none dark:bg-input/80 dark:hover:bg-input @lg/groups:col-start-3 @lg/groups:size-9 @lg/groups:bg-transparent @lg/groups:after:inset-0 @lg/groups:hover:bg-muted @lg/groups:dark:bg-transparent @lg/groups:dark:hover:bg-muted/60",
-                      testAllDisabled && !isGroupTesting && "opacity-50",
-                    )}
-                  >
-                    {isGroupTesting ? (
-                      <Loader2 className="size-4 animate-spin text-foreground" aria-hidden="true" />
-                    ) : (
-                      <Zap className="size-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
+                  group={group}
+                  selectedTag={selectedTag}
+                  isSelectionPending={isSelectionPending}
+                  isOpen={isOpen}
+                  isGroupTesting={isGroupTesting}
+                  urlTestDisabled={urlTestDisabled}
+                  testingTags={testingTags}
+                  failedTags={failedTags}
+                  onOpenChange={(open) =>
+                    setOpenGroup((prev) =>
+                      open
+                        ? groups.phase === "active"
+                          ? group.tag
+                          : null
+                        : prev === group.tag
+                          ? null
+                          : prev,
+                    )
+                  }
+                  onTestAll={() => runURLTest(group.tag)}
+                  onTestTag={(tag) => runURLTest(tag)}
+                  onSelectItem={(item) => handleSelectItem(group, item)}
+                />
               );
             })}
           </div>

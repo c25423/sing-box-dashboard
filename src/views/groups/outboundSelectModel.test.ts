@@ -10,11 +10,9 @@ import { OutboundSelect } from "./OutboundSelect";
 import {
   computePopupLayout,
   computeScrollTopToRevealWithArrows,
-  estimateMonospaceWidth,
   findTypeaheadIndex,
   isNavigationKey,
   LIST_PADDING_Y,
-  MAX_SIZER_TAGS,
   MIN_COMFORTABLE_ROWS,
   POPUP_BORDER_WIDTH,
   READONLY_DOWN_ARROW_HEIGHT,
@@ -22,7 +20,6 @@ import {
   ROW_HEIGHT_DESKTOP,
   ROW_HEIGHT_MOBILE,
   SCROLL_ARROW_HEIGHT,
-  selectWidestSizerTags,
   stepHighlightIndex,
   VIEWPORT_MARGIN,
 } from "./outboundSelectModel";
@@ -35,62 +32,6 @@ function selectedRowViewportTop(
   const selectedOffsetInList = LIST_PADDING_Y + selectedIndex * rowHeight;
   return layout.top + POPUP_BORDER_WIDTH + selectedOffsetInList - layout.scrollTop;
 }
-
-describe("estimateMonospaceWidth & selectWidestSizerTags", () => {
-  it("counts ASCII/Latin/Cyrillic/Arabic as 1 and CJK/Fullwidth/Emoji as 2", () => {
-    expect(estimateMonospaceWidth("hk-01")).toBe(5);
-    expect(estimateMonospaceWidth("香港节点")).toBe(8);
-    expect(estimateMonospaceWidth("🇺🇸 US-01")).toBe(8); // 2 (flag) + 1 (space) + 5
-    expect(estimateMonospaceWidth("🚀 Fast")).toBe(7); // 2 + 1 + 4
-    expect(estimateMonospaceWidth("Офлайн")).toBe(6);
-    expect(estimateMonospaceWidth("آفلاین")).toBe(6);
-    expect(estimateMonospaceWidth("ＡＢ")).toBe(4); // Fullwidth
-    expect(estimateMonospaceWidth("👨‍👩‍👧‍👦")).toBe(2); // ZWJ emoji sequence
-    expect(estimateMonospaceWidth("e\u0301")).toBe(1); // Combining acute accent
-    expect(estimateMonospaceWidth("⚡️")).toBe(2); // Emoji + variation selector
-    expect(estimateMonospaceWidth("👍🏽")).toBe(2); // Emoji + skin-tone modifier
-  });
-
-  it("ranks CJK/emoji tags higher than same-length ASCII, deduplicates, and caps at maxCount", () => {
-    const groups = [
-      {
-        selected: "HK-01",
-        items: [
-          { tag: "HK-01" },
-          { tag: "US-01" },
-          { tag: "香港专线节点" }, // 12 columns (6 chars)
-          { tag: "abcdef" }, // 6 columns (6 chars)
-          { tag: "🇯🇵 Tokyo Premium" }, // 2 + 1 + 13 = 16 columns
-        ],
-      },
-      {
-        selected: "orphan-selected-tag", // 19 columns, not in items
-        items: [{ tag: "HK-01" }, { tag: "" }],
-      },
-    ];
-
-    expect(selectWidestSizerTags(groups, 4)).toEqual([
-      "orphan-selected-tag",
-      "🇯🇵 Tokyo Premium",
-      "香港专线节点",
-      "abcdef",
-    ]);
-  });
-
-  it("breaks ties deterministically and handles empty groups", () => {
-    expect(selectWidestSizerTags([])).toEqual([]);
-    expect(selectWidestSizerTags([{ selected: "", items: [] }])).toEqual([]);
-    expect(
-      selectWidestSizerTags(
-        [{ selected: "", items: [{ tag: "beta" }, { tag: "gamma" }, { tag: "alpha" }] }],
-        2,
-      ),
-    ).toEqual(["alpha", "gamma"]);
-
-    const many = Array.from({ length: 20 }, (_, i) => ({ tag: `node-${String(i).padStart(2, "0")}` }));
-    expect(selectWidestSizerTags([{ selected: "", items: many }])).toHaveLength(MAX_SIZER_TAGS);
-  });
-});
 
 describe("computePopupLayout", () => {
   it("aligns unclamped selected item directly over trigger with ΔX = 0 and ΔY = 0 (preserving floats)", () => {

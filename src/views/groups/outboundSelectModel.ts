@@ -9,7 +9,6 @@ export const READONLY_DOWN_ARROW_HEIGHT = 24; // h-6
 export const VIEWPORT_MARGIN = 12;
 export const SCROLL_EDGE_TOLERANCE_PX = 1;
 export const MIN_COMFORTABLE_ROWS = 5;
-export const MAX_SIZER_TAGS = 12;
 
 export interface TriggerRect {
   readonly left: number;
@@ -61,170 +60,11 @@ export interface RevealWithArrowsInput {
   readonly bottomArrowHeight?: number;
 }
 
-export interface SizerGroupLike {
-  readonly selected: string;
-  readonly items: ReadonlyArray<{ readonly tag: string }>;
-}
-
 function clamp(value: number, min: number, max: number): number {
   if (max < min) {
     return min;
   }
   return Math.min(Math.max(value, min), max);
-}
-
-function isZeroWidthCodePoint(cp: number): boolean {
-  return (
-    (cp >= 0x0300 && cp <= 0x036f) || // Combining Diacritical Marks
-    (cp >= 0x200b && cp <= 0x200f) || // Zero-width spaces / ZWJ / ZWNJ / marks
-    (cp >= 0xfe00 && cp <= 0xfe0f) || // Variation Selectors
-    cp === 0xfeff || // BOM / ZWNBSP
-    (cp >= 0x1f3fb && cp <= 0x1f3ff) || // Emoji Fitzpatrick skin-tone modifiers
-    (cp >= 0xe0100 && cp <= 0xe01ef) // Variation Selectors Supplement
-  );
-}
-
-function isWideCodePoint(cp: number): boolean {
-  return (
-    (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo init
-    cp === 0x231a ||
-    cp === 0x231b ||
-    cp === 0x2329 ||
-    cp === 0x232a ||
-    (cp >= 0x23e9 && cp <= 0x23f3) ||
-    (cp >= 0x23f8 && cp <= 0x23fa) ||
-    cp === 0x25fd ||
-    cp === 0x25fe ||
-    cp === 0x2614 ||
-    cp === 0x2615 ||
-    (cp >= 0x2648 && cp <= 0x2653) ||
-    cp === 0x267f ||
-    cp === 0x2693 ||
-    cp === 0x26a1 ||
-    cp === 0x26aa ||
-    cp === 0x26ab ||
-    cp === 0x26bd ||
-    cp === 0x26be ||
-    cp === 0x26c4 ||
-    cp === 0x26c5 ||
-    cp === 0x26ce ||
-    cp === 0x26d4 ||
-    cp === 0x26ea ||
-    cp === 0x26f2 ||
-    cp === 0x26f3 ||
-    cp === 0x26f5 ||
-    cp === 0x26fa ||
-    cp === 0x26fd ||
-    cp === 0x2705 ||
-    cp === 0x270a ||
-    cp === 0x270b ||
-    cp === 0x2728 ||
-    cp === 0x274c ||
-    cp === 0x274e ||
-    (cp >= 0x2753 && cp <= 0x2755) ||
-    cp === 0x2757 ||
-    (cp >= 0x2795 && cp <= 0x2797) ||
-    cp === 0x27b0 ||
-    cp === 0x27bf ||
-    cp === 0x2b1b ||
-    cp === 0x2b1c ||
-    cp === 0x2b50 ||
-    cp === 0x2b55 ||
-    (cp >= 0x2e80 && cp <= 0x303e) || // CJK Radicals..Punctuation
-    (cp >= 0x3040 && cp <= 0xa4cf) || // Hiragana, Katakana, Bopomofo, CJK Unified..Yi
-    (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul Syllables
-    (cp >= 0xf900 && cp <= 0xfaff) || // CJK Compatibility Ideographs
-    (cp >= 0xfe10 && cp <= 0xfe19) || // Vertical Forms
-    (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK Compatibility Forms
-    (cp >= 0xff00 && cp <= 0xff60) || // Fullwidth Forms
-    (cp >= 0xffe0 && cp <= 0xffe6) || // Fullwidth Symbols
-    cp === 0x1f004 ||
-    cp === 0x1f0cf ||
-    cp === 0x1f18e ||
-    (cp >= 0x1f191 && cp <= 0x1f19a) ||
-    (cp >= 0x1f200 && cp <= 0x1f2ff) || // Enclosed Ideographic Supplement
-    (cp >= 0x1f300 && cp <= 0x1f64f) || // Misc Symbols & Pictographs, Emoticons
-    (cp >= 0x1f680 && cp <= 0x1f6ff) || // Transport & Map Symbols
-    (cp >= 0x1f7e0 && cp <= 0x1f7eb) || // Geometric Shapes Extended
-    (cp >= 0x1f900 && cp <= 0x1f9ff) || // Supplemental Symbols & Pictographs
-    (cp >= 0x1fa70 && cp <= 0x1faff) || // Symbols & Pictographs Extended-A
-    (cp >= 0x20000 && cp <= 0x2fffd) || // CJK Extension B..F
-    (cp >= 0x30000 && cp <= 0x3fffd) // CJK Extension G+
-  );
-}
-
-/**
- * Estimates monospace column width for a tag string.
- * CJK, Fullwidth, and Emoji code points count as 2 columns; ASCII, Latin,
- * Cyrillic, Arabic, and Regional Indicator halves (2 per flag = 2) count as 1.
- */
-export function estimateMonospaceWidth(text: string): number {
-  let width = 0;
-  let prevWasZwj = false;
-
-  for (const char of text) {
-    const cp = char.codePointAt(0);
-    if (cp === undefined) {
-      continue;
-    }
-    if (cp === 0x200d) {
-      prevWasZwj = true;
-      continue;
-    }
-    if (isZeroWidthCodePoint(cp)) {
-      continue;
-    }
-    if (prevWasZwj) {
-      prevWasZwj = false;
-      continue;
-    }
-    // Regional Indicator Symbols (pairs form one 2-column flag emoji).
-    if (cp >= 0x1f1e6 && cp <= 0x1f1ff) {
-      width += 1;
-      continue;
-    }
-    width += isWideCodePoint(cp) ? 2 : 1;
-  }
-
-  return width;
-}
-
-export function selectWidestSizerTags(
-  groups: ReadonlyArray<SizerGroupLike>,
-  maxCount = MAX_SIZER_TAGS,
-): string[] {
-  if (maxCount <= 0) {
-    return [];
-  }
-
-  const unique = new Set<string>();
-  for (const group of groups) {
-    if (group.selected !== "") {
-      unique.add(group.selected);
-    }
-    for (const item of group.items) {
-      if (item.tag !== "") {
-        unique.add(item.tag);
-      }
-    }
-  }
-
-  const scored = Array.from(unique, (tag) => ({
-    tag,
-    width: estimateMonospaceWidth(tag),
-  }));
-
-  scored.sort((a, b) => {
-    if (b.width !== a.width) {
-      return b.width - a.width;
-    }
-    if (b.tag.length !== a.tag.length) {
-      return b.tag.length - a.tag.length;
-    }
-    return a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0;
-  });
-
-  return scored.slice(0, maxCount).map((entry) => entry.tag);
 }
 
 export function computePopupLayout(input: PopupLayoutInput): PopupLayout {
